@@ -22,7 +22,9 @@ copy_default_config("weightmask.yml")
 
 Each HDU uses one gain and one read-noise value (first present header keyword
 in the configured lists) unless both `GAINA` and `GAINB` exist and a section
-keyword splits the HDU. Then the variance plane uses that gain map.
+keyword splits the HDU. Then the variance plane uses that gain map. With a flat,
+the step of gain × flat between the two amplifiers is measured and taken out of
+the variance (see [algorithms.md](algorithms.md#inverse-variance-weight-and-confidence)).
 
 ## Command
 

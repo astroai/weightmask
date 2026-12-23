@@ -196,6 +196,17 @@ Gain and read noise are one scalar per HDU (first present header keyword,
 recorded as `GAIN_SRC`) unless both `GAINA` and `GAINB` exist and a section
 keyword splits the HDU. Then the variance plane uses that gain map.
 
+`g F` is the number of electrons behind one calibrated ADU. Where two amplifiers
+of a CCD meet, the light and the quantum efficiency are the same on both sides,
+so `g F` has no step. A flat in counts does step there, by the ratio of the two
+true gains, and the header's gains cancel that only as far as they are accurate.
+With a flat, the step of `g F` is therefore measured where the amplifiers meet
+and taken out, half from each side. This needs their sections in the header
+(`DETSECA`/`B`, `DATASECA`/`B`, `AMPSECA`/`B`, or CFHT MegaCam's `DSECA`/`B`) and
+a flat that leaves no step in the calibrated sky. It serves the variance only:
+the bad-pixel search uses the flat as given. Only two amplifiers per HDU, A and
+B, are handled.
+
 **Config.** `variance`, `confidence_params`, `output_params`.
 
 ## Out of scope

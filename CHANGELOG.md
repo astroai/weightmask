@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- With a flat, the weights no longer step between the two amplifiers of a CCD. A
+  flat in counts steps there by the ratio of the two true gains (up to 3.6% on
+  CFHT MegaCam); the noise of the calibrated sky does not. The step went into the
+  variance as if it were sensitivity, so one half of the chip got too much weight
+  and the other too little. The step of gain × flat is now measured where the
+  amplifiers meet and taken out before the variance. Inverse variance, weight and
+  confidence change for images given with a flat, when the header tells where the
+  amplifiers meet (`DETSECA`/`B`, `DATASECA`/`B`, `AMPSECA`/`B`, or MegaCam's
+  `DSECA`/`B`). Without a flat nothing changes.
+  On four CCDs of a MegaCam exposure with its own flat, the noise of the two
+  halves over the predicted one differed by 1.1-1.9% beside the line where they
+  meet, now by 0.0-0.3% (measurement error 0.2%); masks and sky are bit-identical.
+
 ## 0.3.0 - 2026-10-15
 
 Products from a complete configuration (such as a copy of the bundled
