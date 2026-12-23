@@ -205,7 +205,10 @@ and taken out, half from each side. This needs their sections in the header
 (`DETSECA`/`B`, `DATASECA`/`B`, `AMPSECA`/`B`, or CFHT MegaCam's `DSECA`/`B`) and
 a flat that leaves no step in the calibrated sky. It serves the variance only:
 the bad-pixel search uses the flat as given. Only two amplifiers per HDU, A and
-B, are handled.
+B, are handled. On 155 CCD-nights of MegaCam exposures this leaves 0.2% (median)
+between the noise of the two halves and the prediction. The most, about 1%, is
+left under a dark sky (2,000 e⁻), where a difference between the amplifiers' read
+noises counts, and one read noise is used per HDU.
 
 **Config.** `variance`, `confidence_params`, `output_params`.
 

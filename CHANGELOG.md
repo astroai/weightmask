@@ -13,9 +13,10 @@
   confidence change for images given with a flat, when the header tells where the
   amplifiers meet (`DETSECA`/`B`, `DATASECA`/`B`, `AMPSECA`/`B`, or MegaCam's
   `DSECA`/`B`). Without a flat nothing changes.
-  On four CCDs of a MegaCam exposure with its own flat, the noise of the two
-  halves over the predicted one differed by 1.1-1.9% beside the line where they
-  meet, now by 0.0-0.3% (measurement error 0.2%); masks and sky are bit-identical.
+  On 155 CCD-nights of MegaCam exposures with their own flats, the noise of the
+  two halves over the predicted one differed by 0.58% beside the line where they
+  meet (median; worst 2.5%), now by 0.22% (worst 1.4%). Masks and sky maps do not
+  change.
 
 ## 0.3.0 - 2026-10-15
 
