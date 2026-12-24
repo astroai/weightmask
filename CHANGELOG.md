@@ -1,9 +1,68 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-12-24
+
+Faster, with better cosmic-ray and streak masks. Defaults changed, so masks,
+weights and confidence maps differ from 0.3.0. The figures below marked
+"simulated" come from simulated MegaCam CCDs (2112 x 4644 pixels or part of one)
+with known truth; the new defaults have not been qualified on real frames yet.
+
+### Performance
+
+- The bad-pixel search takes 0.5 s instead of 27 s on a 9.8 Mpix flat without a
+  cached mask: box counts settle nearly every pixel, and the exact median is
+  computed only for the rest. The mask is the same.
+- The streak stage takes 4.7 s instead of 32 s on a simulated CCD with three
+  trails, and grows far less with the number of sources in the field. The RANSAC
+  search picks the same inliers, computed in batches.
+- The sky under elongated sources is filled from block sums instead of a wide
+  Gaussian on the full frame (25 s to 0.4 s where it applies; the sky moves by at
+  most 0.001 of its noise).
+- The confidence sample ignores candidates that cannot enter it (same result), and
+  the flats of an exposure are read in parallel for the dead-CCD check.
+- A simulated CCD with trails and an uncached flat takes 20 s instead of 73 s
+  on two cores. The gain is smaller when the bad-pixel masks are cached.
+
+### Changed
+
+- `cosmic_ray.objlim` is 5 instead of 15. At 15 a hit whose charge had diffused
+  into the next pixels was taken for a star.
+- New `cosmic_ray.wing_sigma` (3): pixels that touch a cosmic ray and stand that
+  many sky RMS above the sky get `CR` too. 0 restores the former masks.
+- `streak_masking.mask_params.max_component_sigma` is 50 instead of 20, which
+  deleted bright satellite trails. RANSAC trails keep 20, in the new
+  `sparse_ransac_params.max_component_sigma`.
+- `streak_masking.mask_params.max_support_width` limits the width of a trail at
+  half of its peak instead of its width above the noise, which grows with the
+  brightness of the trail. `profile_accept` applies to RANSAC trails only.
+- The star-trail veto counts the pieces of one line as one source, so that a broken
+  satellite trail is no longer taken for the trails of the field's stars.
 
 ### Fixed
 
+- Diffraction spikes of saturated stars are no longer flagged as `STREAK` (#80). A
+  line that is bright beside a star and fades away from it is a spike, and bright
+  pixels must cover four times as much of a RANSAC line as of a band beside it, which
+  is not so for a line through a halo. On 16 simulated frames with one or two
+  saturated stars whose spikes fall as in #80, false `STREAK` pixels go from 183,392
+  to 0 and all 12 trails are found, each at 86% or more.
+- A streak is masked over its whole width and length. The mask had holes in a
+  slanted trail, missed the wings of a bright one, ran past the end of a short one
+  and lost most faint ones. Simulated full-length trails of 3.5 to 6.5 pixels FWHM
+  and 1 to 18 sigma are recovered at 92% or more, against 0 to 88% before.
+- A trail of steady brightness that ends inside the frame is scored over its own
+  length. Over the whole chord it scored too low to be kept on a frame with many
+  masked pixels. Simulated trails of 1000 pixels are now found from 1.5 sigma.
+- A bright trail blended with a saturated star is masked as a trail. The ellipse
+  drawn from the moments of the blend covered hundreds of pixels of good sky on
+  both sides with `DETECTED` and hid the trail from the streak stage. Any object of
+  1000 pixels or more that covers less than 2.5 times `pi a b` is now masked by its
+  pixels.
+- A cosmic ray is masked with its wings: 99% of the pixels it raises by 20 to 50
+  sigma instead of 63% (simulated). Tracks longer than
+  `cosmic_ray.max_component_area` pixels are kept when they are thin and clear of
+  the pixels masked before.
+- L.A.Cosmic gets the saturation level in electrons, as it expects, and not in ADU.
 - With a flat, the weights no longer step between the two amplifiers of a CCD. A
   flat in counts steps there by the ratio of the two true gains (up to 3.6% on
   CFHT MegaCam); the noise of the calibrated sky does not. The step went into the
@@ -17,6 +76,16 @@
   two halves over the predicted one differed by 0.58% beside the line where they
   meet (median; worst 2.5%), now by 0.22% (worst 1.4%). Masks and sky maps do not
   change.
+
+### Known limitations
+
+- This release does not claim validated real-trail recall. The local MegaCam
+  label set has no independently confirmed trail, so that recall is `n/a`.
+- A trail that runs within a few degrees along a diffraction spike and through its
+  star is dropped with the spike, unless it is bright compared with it. 0.3.0 kept
+  such trails, together with the spikes.
+- Trails of about 500 pixels are still missed below about 6 sigma, and so are some
+  faint trails of 8 pixels FWHM or more.
 
 ## 0.3.0 - 2026-10-15
 
