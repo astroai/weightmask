@@ -5,7 +5,7 @@ import sep
 from astropy.stats import mad_std
 from scipy import linalg
 from scipy.interpolate import CubicSpline
-from scipy.ndimage import distance_transform_edt, gaussian_filter, median_filter
+from scipy.ndimage import distance_transform_edt, gaussian_filter, median_filter, minimum_filter
 
 from .config import section_config
 
@@ -56,6 +56,23 @@ def _check_and_fix_edge_artifacts(bkg_map, sci_data_shape, edge_thresh):
     return bkg_map
 
 
+def _fill_rms_dips(bkg_rms_map, box):
+    """``bkg_rms_map`` with SEP's spline kept from dipping between the nodes of its mesh, in place.
+
+    Beside a box with a far larger RMS (an overscan, the core of a nebula) the spline swings below half
+    of the smallest node around, even below 0. Such a pixel gets that node's value. Where a node itself
+    is 0 the RMS was not measured, and nothing is filled.
+    """
+    rows, cols = (_mesh_node_coords((size - 1) // box + 1, size, box).astype(np.intp) for size in bkg_rms_map.shape)
+    floor = minimum_filter(bkg_rms_map[np.ix_(rows, cols)], 3, mode="nearest")
+    floor = np.repeat(np.repeat(floor, box, axis=0), box, axis=1)[: bkg_rms_map.shape[0], : bkg_rms_map.shape[1]]
+    dips = bkg_rms_map < 0.5 * floor
+    if np.any(dips):
+        print(f"    Filled {np.count_nonzero(dips)} pixels where the background RMS map dips between its boxes.")
+        bkg_rms_map[dips] = floor[dips]
+    return bkg_rms_map
+
+
 def _estimate_sep_tiered(sci_data, mask, box_size, filter_size, max_box_size, edge_thresh):
     """Estimate background using SEP with tiered retries.
 
@@ -80,7 +97,7 @@ def _estimate_sep_tiered(sci_data, mask, box_size, filter_size, max_box_size, ed
                 maskthresh=0.0,
             )
             bkg_map = bkg.back()
-            bkg_rms_map = bkg.rms()
+            bkg_rms_map = _fill_rms_dips(bkg.rms(), current_box)
             print(f"    SEP background global RMS: {bkg.globalrms:.3f} (box={current_box})")
 
             bkg_map = _check_and_fix_edge_artifacts(bkg_map, sci_data.shape, edge_thresh)

@@ -40,7 +40,9 @@ sky mesh with the separate program `weightmask-reconstruct-sky`.
 
 ### MEF
 
-Omit `--hdu` to process every 2-D image extension. Pin one extension with
+Omit `--hdu` to process every 2-D image extension. If some are named `SCI`, as in
+Hubble and reduced Gemini files, only those are processed: the others hold errors,
+quality flags or distortion tables. Pin one extension with
 `--hdu 1` or a CFITSIO-style name `science.fits[1]` (the spec must be trailing;
 `--hdu` wins if both are given, and says so). Parallel HDU workers:
 `--nproc` (default `min(8, ncpu)`; `0` or `1` is sequential).
@@ -53,6 +55,18 @@ warning, since only hot-pixel rejection is lost. If the bad-mask cache
 directory is not writable -- a read-only VOSpace flat, typically -- the run
 still succeeds but says so, because the bad-pixel mask of the flat is then
 computed again every time.
+
+### Raw frames, sky-subtracted frames and stacks
+
+The input should be detrended: bias, dark and flat applied. A raw frame runs, but shows
+its bad columns and the response of each pixel, and some of that can become `STREAK` or
+`DETECTED`. Its overscan is left out when the header has `DATASEC`. Otherwise cut it off
+first, or the good pixels beside it can become `STREAK`.
+
+The sky may be subtracted already. The masks and weights are then those of the frame with
+its sky, because the noise is measured. A stack, or a frame whose pipeline has removed the
+cosmic rays, can be run with `cosmic_ray: {niter: 0, faint_cr: {enable: false}}`. Pixel
+values must be linear in flux. A file with 3-D images has to be split into 2-D ones first.
 
 ### Persistence priors
 
@@ -142,7 +156,9 @@ Each output HDU is named after the CCD identifier from its header (`MAP_8341-7-5
 `MASK_8341-7-5`, `STREAK_8341-7-5`, ...), taken from `CCDNAME`, then `CCDNAM`.
 `CCD` is deliberately not used: on MegaCam it holds the detector model
 (`Marconi/EEV CCD42-90`), which is the same for every HDU in the file, so it
-would give all products one EXTNAME. Product HDU order still follows the input,
+would give all products one EXTNAME. When several images share an identifier, as
+in raw files with one HDU per amplifier, the HDU index is added
+(`MAP_BI5-36-4k-2-HDU1`). Product HDU order still follows the input,
 and files whose headers carry no per-CCD identifier fall back to the positional
 name (`MAP_HDU1`).
 

@@ -108,6 +108,33 @@ five of them with their own flats and masks. Trails were identified by eye.
 - Good pixels beside a dead column are no longer taken for cosmic rays when the
   column is not masked as `BAD`, for instance without a flat.
 - L.A.Cosmic gets the saturation level in electrons, as it expects, and not in ADU.
+- Cosmic rays are judged by the measured noise of the sky. L.A.Cosmic derived the noise from
+  the pixel values, which is far too little once the sky is subtracted: on two MegaCam CCDs
+  that added 11,000 to 14,000 wrong `CR` pixels each, and on a Pan-STARRS stack 78,799.
+  Now a frame gets the same mask with and without its sky, and the stack 394 pixels.
+- Stars that hardly fill more than one pixel are no longer taken for cosmic rays. The gate
+  that protects stars measures how sharp they are on the image itself, and allows for noise when
+  they are sharper than 2.4 pixels FWHM. On a crowded ZTF frame with stars of 1.7 pixels, whose
+  stars are confirmed by a second epoch, `CR` goes from 18,954 pixels to 79; on a Hubble
+  WFC3/IR frame from 3,908 to 421, most of them on or beside bad pixels. Where cosmic rays
+  outnumber the stars each bright peak is judged by itself: on two Hubble ACS exposures 18 of
+  235 bright stars lose their peak, not 69.
+- Half of a bright trail no longer goes missing where it passes a very bright star. Of two
+  fitted lines the narrower one won even when it covered only half as much of the trail.
+- The inverse variance of a sky-subtracted frame follows the light that was subtracted. It
+  depended on what was left of the sky, and overrated the noise by up to a factor of 3 in
+  parts of a MegaCam CCD.
+- A gain of 1 is used for pixels in electrons (`BUNIT`), and ZTF's `READNOI` is read.
+- The sky RMS no longer dips, even below 0, beside an area with far more scatter. On a raw
+  OmegaCAM frame that cost 56 columns of good sky their weight.
+- The step between the two bias levels of a raw frame is no longer flagged as `STREAK`
+  (253,200 pixels on one MegaCam exposure). Raw frames are still not what this package is for.
+- Files of other cameras that stopped the run after all its work. Header cards without a
+  keyword (Hubble) are skipped. In a file with images named `SCI` only those are
+  processed, not the errors and quality flags beside them. Images that share a
+  `CCDNAME`, one per amplifier (raw Gemini GMOS), get the HDU index in their `EXTNAME`,
+  and `--persistence` tells them apart. A missing output directory is reported at the
+  start.
 - With a flat, the weights no longer step between the two amplifiers of a CCD. A
   flat in counts steps there by the ratio of the two true gains (up to 3.6% on
   CFHT MegaCam); the noise of the calibrated sky does not. The step went into the

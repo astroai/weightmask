@@ -14,7 +14,7 @@ from astropy.stats import mad_std
 
 from weightmask.config import default_config
 from weightmask.process import process_image
-from weightmask.variance import amplifier_gain_map, amplifier_sections, level_amplifiers
+from weightmask.variance import amplifier_gain_map, amplifier_offsets, amplifier_sections, level_amplifiers
 
 SHAPE = (300, 400)
 SIDE_BY_SIDE = ((0, 300, 0, 200), (0, 300, 200, 400))
@@ -104,6 +104,48 @@ class TestLeveling(unittest.TestCase):
     def test_sections_narrower_than_the_strips_change_nothing(self):
         flat = np.array([[1, 1, 1, 1, 2, 2, 2, 2]] * 4, dtype=np.float32)
         np.testing.assert_array_equal(level_amplifiers(flat, ((0, 4, 0, 4), (0, 4, 4, 8))), flat)
+
+
+class TestRawFrame(unittest.TestCase):
+    """The bias levels of a raw frame's two amplifiers."""
+
+    header = {"DATASECA": "[1:200,1:300]", "DATASECB": "[201:400,1:300]"}
+
+    def setUp(self):
+        self.frame = np.random.default_rng(2).normal(1500.0, 20.0, SHAPE).astype(np.float32)
+        self.free = np.zeros(SHAPE, dtype=bool)
+
+    def test_the_step_is_measured_on_the_sky(self):
+        self.frame[:, 200:] += 150.0
+        self.frame[40:80, 190:215] += 9000.0
+        self.free[100:120, 201:230] = True
+        self.frame[self.free] = np.nan
+        offsets = amplifier_offsets(self.frame, self.header, self.free)
+        self.assertTrue(np.all(offsets[:, :200] == 0))
+        np.testing.assert_allclose(offsets[:, 200:], 150.0, atol=5.0)
+
+    def test_one_amplifier_above_the_other(self):
+        self.frame[200:] -= 100.0
+        header = {"DATASECA": "[1:400,1:200]", "DATASECB": "[1:400,201:300]"}
+        offsets = amplifier_offsets(self.frame, header, self.free)
+        self.assertTrue(np.all(offsets[:200] == 0))
+        np.testing.assert_allclose(offsets[200:], -100.0, atol=5.0)
+
+    def test_nothing_to_do(self):
+        self.frame[:, 200:] += 5.0
+        self.assertIsNone(amplifier_offsets(self.frame, self.header, self.free))
+        self.assertIsNone(amplifier_offsets(self.frame, {}, self.free))
+        self.assertIsNone(amplifier_offsets(self.frame, self.header, ~self.free))
+
+    def test_the_step_is_no_trail_and_stays_in_the_sky(self):
+        rng = np.random.default_rng(3)
+        frame = rng.normal(1500.0, 20.0, (1200, 1000)).astype(np.float32)
+        frame[:, 500:] += 150.0
+        header = {"DATASECA": "[1:500,1:1200]", "DATASECB": "[501:1000,1:1200]", "GAIN": 1.5}
+        mask, _ivar, _weight, _confidence, sky, info = process_image(frame, header, None, default_config())
+        self.assertFalse(np.any(info["individual_masks"]["streak"]))
+        self.assertLess(np.count_nonzero(mask), 100)
+        np.testing.assert_allclose(sky, np.where(np.arange(1000) < 500, 1500.0, 1650.0) * np.ones((1200, 1)), atol=8.0)
 
 
 class TestProcessImage(unittest.TestCase):

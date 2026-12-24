@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 import os
 import traceback
+from collections import Counter
 from typing import Optional, Tuple
 
 import fitsio
@@ -195,6 +196,24 @@ def _hdu_identifier(hdu, header, index: int) -> str:
     if isinstance(name, str) and name.strip():
         return name.strip()
     return f"HDU{index}"
+
+
+def _output_names(hdul) -> dict:
+    """Output-name token of every 2-D image of ``hdul``, by HDU index, no two the same.
+
+    A file with one HDU per amplifier repeats the CCD id (raw Gemini GMOS: four times),
+    so an id that several images share gets the HDU index too.
+    """
+    tokens = {}
+    for i in range(len(hdul)):
+        try:
+            info = hdul[i].get_info()
+            if info.get("hdutype") == 0 and info.get("ndims") == 2:
+                tokens[i] = _hdu_identifier(hdul[i], hdul[i].read_header(), i)
+        except Exception:
+            continue
+    count = Counter(tokens.values())
+    return {i: token if count[token] == 1 else f"{token}-HDU{i}" for i, token in tokens.items()}
 
 
 def _open_hdu_handles(
@@ -453,6 +472,7 @@ def _process_all_hdus_to_paths(
                 close()
 
     streak_catalogs: list = []
+    output_names = _output_names(hdul_input)
 
     def _emit(i, result, hdu_header_raw, hdu_name_raw):
         """Store and flush one HDU's products (releases its arrays immediately)."""
@@ -466,7 +486,7 @@ def _process_all_hdus_to_paths(
                 header_info, mask_data
             )
             streak_catalogs.extend(streak_catalog(i, mask_data, hdu_header_raw))
-            hdu_name = hdu_name_raw
+            hdu_name = output_names.get(i, hdu_name_raw)
             hdu_header = hdu_header_raw
             if hdu_header is None:
                 hdu_header = fitsio.FITSHDR()

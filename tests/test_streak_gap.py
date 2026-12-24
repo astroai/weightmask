@@ -115,6 +115,28 @@ class TestGapTolerantStreakSupport(unittest.TestCase):
         self.assertGreater(info["row_hit_fraction"], 0.9)
         self.assertGreater(mask.sum(), 900)
 
+    def test_a_narrower_line_does_not_win_with_half_of_the_trail(self):
+        """The other line bridges the gap at a bright star (2785842p, ccd26)."""
+        rng = np.random.default_rng(0)
+        yy, xx = np.indices((400, 40))
+        candidate = {"source": "houghpeaks", "clipped_endpoints": ((20, 0), (20, 399))}
+        narrow, whole = (rng.normal(0, 0.1, yy.shape).astype(np.float32) for _ in range(2))
+        narrow[np.r_[5:200, 260:395], 18:23] += 20
+        whole[np.r_[5:220, 240:395], 17:23] += 20
+        for order in ((narrow, whole), (whole, narrow)):
+            strips = [
+                {"sampled": sampled, "inside": np.ones(yy.shape, bool), "y_coords": yy, "x_coords": xx}
+                for sampled in order
+            ]
+            data = np.zeros(yy.shape, np.float32)
+            with (
+                patch("weightmask.streaks._sample_trail_strip", side_effect=strips),
+                patch("weightmask.streaks._refit_endpoints_from_strip", return_value=candidate["clipped_endpoints"]),
+            ):
+                mask, info = _refine_trail_mask(data, np.ones_like(data), candidate, _mask_cfg(padding=0))
+            self.assertGreater(info["row_hit_fraction"], 0.9)
+            self.assertTrue(mask[20:200, 20].all() and mask[260:380, 20].all())
+
     def test_short_gaps_do_not_truncate_one_validated_trail(self):
         support = np.zeros(2200, dtype=bool)
         support[100:1100] = True

@@ -8,6 +8,8 @@ full pipeline, so a change in their arithmetic showed up as a diffuse product
 difference rather than a local failure.
 """
 
+import contextlib
+import io
 import os
 import tempfile
 import unittest
@@ -178,6 +180,14 @@ class TestImageHdus(unittest.TestCase):
         fitsio.write(path, np.zeros((4, 4), dtype=np.float32), clobber=True)
         fitsio.write(path, np.array([(1, 2.0)], dtype=[("a", "i4"), ("b", "f4")]), extname="CAT")
         return path
+
+    def test_a_cube_is_named_as_the_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "cube.fits")
+            fitsio.write(path, np.zeros((3, 8, 8), dtype=np.float32))
+            with fitsio.FITS(path) as hdul, contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(image_hdus(hdul), [])
+        self.assertIn("[0] have more than two dimensions", output.getvalue())
 
     def test_only_image_hdus_are_selected_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:

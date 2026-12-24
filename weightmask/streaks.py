@@ -501,6 +501,10 @@ def _along_an_edge(rows, columns, existing_mask, shape, width):
     return False
 
 
+# Two geometries cover a trail equally well when the numbers of their rows differ by less than this factor.
+_SAME_ROWS = 0.9
+
+
 def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask=None, detect_img=None):
     """Refine a Hough candidate by fitting a trail-aligned strip mask.
 
@@ -567,20 +571,24 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
         return sup, width, rows, observed
 
     def _support_count(centered, inside, bg_std):
-        # Padded core width for one sampled geometry (argmin criterion).
+        # Padded core width and number of rows of one sampled geometry.
         # A narrower refit is useful only if it still supports a coherent trail.
         # Otherwise a short noise fragment can replace and erase a valid line.
         _sup, width, hits, _observed = _support(centered, inside, bg_std)
-        if np.count_nonzero(hits) < min_row_hits or np.mean(hits) < min_row_hit_fraction:
-            return 0
-        return width
+        n_rows = int(np.count_nonzero(hits))
+        if n_rows < min_row_hits or np.mean(hits) < min_row_hit_fraction:
+            return 0, 0
+        return width, n_rows
 
-    def _better(w_new, w_cur):
-        # Empty support (no detection) never wins: prefer any detection,
-        # then the narrowest one. Fixes argmin-toward-empty collapse.
-        if w_cur == 0:
-            return w_new != 0
-        return 0 < w_new < w_cur
+    def _better(new, current):
+        # Empty support (no detection) never wins: prefer any detection, then
+        # the one that covers more of the trail, then the narrowest one.
+        (w_new, n_new), (w_cur, n_cur) = new, current
+        if not w_new or not w_cur:
+            return w_new > 0
+        if max(w_new, w_cur) <= max_support_width and min(n_new, n_cur) < _SAME_ROWS * max(n_new, n_cur):
+            return n_new > n_cur
+        return w_new < w_cur
 
     endpoints = candidate["clipped_endpoints"]
     strip = centered = inside = bg_std = None
@@ -610,22 +618,23 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
                 return _rejected(data_sub.shape, "step_discontinuity")
         centered = sampled - row_bg[:, np.newaxis]
         if _pass == 0:
-            width0 = _support_count(centered, inside, bg_std)
+            support0 = _support_count(centered, inside, bg_std)
             bundle0 = (strip, sampled, inside, bg_med, bg_std, row_bg, centered)
             refit = _refit_endpoints_from_strip(strip, centered, bg_std)
             if refit is None:
                 break
             endpoints = refit
         else:
-            width1 = _support_count(centered, inside, bg_std)
-            best_w = width1 if _better(width1, width0) else width0
-            if _better(width0, width1):
+            support1 = _support_count(centered, inside, bg_std)
+            best = support1
+            if _better(support0, support1):
+                best = support0
                 strip, sampled, inside, bg_med, bg_std, row_bg, centered = bundle0
             # Near-miss fan: sub-degree grid errors still drift a 2000px strip
             # ~10px wide. Rotate the original endpoints around their midpoint
             # and keep the narrowest support. Bounded to near-misses only.
             fan_slack = mask_cfg["angle_fan_slack"]
-            if (best_w == 0 and is_hough) or (max_support_width < best_w <= max_support_width + fan_slack):
+            if (best[0] == 0 and is_hough) or (max_support_width < best[0] <= max_support_width + fan_slack):
                 (fx0, fy0), (fx1, fy1) = candidate["clipped_endpoints"]
                 fmx, fmy = 0.5 * (fx0 + fx1), 0.5 * (fy0 + fy1)
                 flen = max(np.hypot(fx1 - fx0, fy1 - fy0), 1.0)
@@ -661,9 +670,9 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
                         continue
                     _, fbg_med, fbg_std, frbg = fan_background
                     fcen = fsmp - frbg[:, np.newaxis]
-                    wfan = _support_count(fcen, fins, fbg_std)
-                    if _better(wfan, best_w):
-                        best_w = wfan
+                    support = _support_count(fcen, fins, fbg_std)
+                    if _better(support, best):
+                        best = support
                         strip, sampled, inside, bg_med, bg_std, row_bg, centered = (
                             fs,
                             fsmp,

@@ -684,6 +684,14 @@ class TestValidateInputFiles(unittest.TestCase):
             args.flat_image = fp
             self.assertTrue(validate_input_files(args))
 
+    def test_a_missing_output_directory_stops_the_run_at_the_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            science = os.path.join(tmp, "science.fits")
+            fitsio.write(science, np.ones((8, 8), np.float32))
+            with patch("weightmask.cli.process_all_hdus") as run:
+                self.assertEqual(run_pipeline([science, "-o", os.path.join(tmp, "missing", "out.fits")]), 1)
+            run.assert_not_called()
+
     def test_missing_input_still_reports_the_clean_path(self):
         # CFITSIO puts the spec at the end; `extract_hdu_spec` only strips a
         # trailing "[N]", so this is the form that must be reported cleanly.

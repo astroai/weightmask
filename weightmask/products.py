@@ -124,13 +124,17 @@ def strip_compression_keywords(header):
     otherwise fitsio applies the compression scaling to the already-scaled
     output values -- e.g. a [0,1] weight map came back offset by ``BZERO=32668``
     when the input was fpacked.
+
+    Cards without a keyword go too: Hubble headers use them as section titles,
+    and fitsio reads their name as None.
     """
     if header is None:
         return header
     out = dict(header)
     for key in list(out.keys()):
         if (
-            key in _COMPRESSION_HEADER_KEYS
+            not key
+            or key in _COMPRESSION_HEADER_KEYS
             or key.startswith("ZTILE")
             or key.startswith("ZNAME")
             or key.startswith("ZVAL")

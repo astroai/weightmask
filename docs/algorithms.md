@@ -91,7 +91,17 @@ valid neighbors before filtering. Fallbacks when SEP cannot run: crowded frames 
 to `robust_median_fallback`, then optional `smooth_surface`. `median_filter`
 is an explicit method, not a fallback rung. Negative interpolation overshoots
 next to bright masks can be filled from neighbors when the science pixels
-agree with the fill (`dip_repair_*`).
+agree with the fill (`dip_repair_*`). The RMS map dips in the same way beside a box
+with a far larger scatter, such as one with overscan in it. Where it falls below half
+of the RMS of the boxes around, it gets the smallest of theirs.
+
+The mesh is smooth and cannot follow the step between the two bias levels of a raw
+frame. A step of more than the noise of a pixel where two amplifiers of an HDU meet is
+measured there, taken out of the working copy of the image, and put back into the sky
+product. It needs the amplifiers' sections in the header (see
+[Inverse variance](#inverse-variance-weight-and-confidence)). This keeps the line where they meet out of
+`STREAK`, but raw frames still show their bad columns and the response of each pixel:
+detrend them first.
 
 Mesh codec: `n = (size - 1) // box + 1` nodes at
 `clip(rint((k + 0.5) * box))`.
@@ -113,6 +123,25 @@ background RMS change. The former raw-ADU RMS adjustment was removed because it
 made the threshold more permissive under a pure unit rescaling. The canonical
 8.5 is the historical shipped conservative setting; the scale-control evidence
 establishes dimensional consistency, not that 8.5 is an optimized threshold.
+
+The noise that L.A.Cosmic compares with is the measured sky RMS plus the photon noise of
+the sources above the sky. Its own noise model takes the light from the pixel values, and
+that is wrong once the sky has been subtracted.
+
+A star whose light falls on hardly more than one pixel is as sharp as a cosmic ray. The
+PSF gate therefore uses the smaller of two widths: the one from the header (`SEEING` and
+a pixel scale, else `psf_fwhm_guess`), and the one measured on the image's own bright
+stars (100 sky RMS or more), which have light on all four sides. The measurement needs 20
+stars, and more stars than cosmic rays. Below 2.4 pixels FWHM the gate also allows for the
+noise of the pixels and applies to the second pass. A real hit as faint and as wide as a
+star is then lost.
+
+Where the width cannot be measured, because stars are few or cosmic rays outnumber them,
+each peak above 30 sky RMS is judged by itself. It is a star when there is light on all
+four sides of its 5x5 pixels, and each of its 3x3 pixels rises above the faintest of the
+5x5 by at least 5% of what the peak does. On two Hubble ACS exposures this lets 0.4% of
+the bright hits go. Some stars sharper than 2 pixels FWHM are still lost: where the
+pipeline of the camera flags cosmic rays, prefer its flags.
 
 The charge of a hit diffuses into the pixels beside it (0.4 to 0.5 pixel sigma in
 a thick CCD). Two settings follow from that. `objlim` compares the Laplacian of a
@@ -262,6 +291,10 @@ variance, with `rel` increased where the flat is below its median.
 deviation 1. Set them to `0` and `false` to turn both off. All three
 variance methods estimate background-only variance.
 
+The formula needs the light of the sky, also when it is no longer in the image. If `S` is
+within 3 sky RMS of 0 and the measured noise is well above what the formula gives, `S`
+gets the level that explains that noise.
+
 Weight is masked inverse variance. Confidence is that weight divided by its
 configured percentile (default 99th), clipped to `[0, 1]` unless
 `confidence_params.scale_to_100` is true. `normalize_scope: per_exposure` is
@@ -273,7 +306,7 @@ weights per HDU; it approximates the exposure percentile and gives similar
 influence to differently sized HDUs.
 
 Gain and read noise are one scalar per HDU (first present header keyword,
-recorded as `GAIN_SRC`) unless both `GAINA` and `GAINB` exist and a section
+recorded as `GAIN_SRC`; the gain is 1 when `BUNIT` says electrons) unless both `GAINA` and `GAINB` exist and a section
 keyword splits the HDU. Then the variance plane uses that gain map.
 
 `g F` is the number of electrons behind one calibrated ADU. Where two amplifiers

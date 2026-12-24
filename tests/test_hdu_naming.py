@@ -14,9 +14,11 @@ from unittest.mock import patch
 
 import fitsio
 import numpy as np
+from astropy.io import fits
 
 from tests.test_parallel import _load_cfg
 from weightmask import mef
+from weightmask.cli import run_pipeline
 from weightmask.mef import _hdu_identifier, process_all_hdus
 
 
@@ -110,6 +112,41 @@ class TestOutputHduNaming(unittest.TestCase):
             with fitsio.FITS(paths["out_mask_path"]) as handle:
                 names = [handle[i].read_header().get("EXTNAME") for i in range(len(handle))]
             self.assertEqual(names, [None] + [f"MASK_{ccd}" for ccd in ccd_ids])
+
+
+class TestFilesFromOtherCameras(unittest.TestCase):
+    """Headers of Hubble and raw Gemini files, which stopped the run after all its work."""
+
+    def _run(self, hdus):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "science.fits")
+            out = os.path.join(tmp, "out.fits")
+            fits.HDUList([fits.PrimaryHDU(), *hdus]).writeto(path)
+            self.assertEqual(run_pipeline([path, "-o", out]), 0)
+            with fitsio.FITS(out) as handle:
+                return [(h.get_extname(), h.read_header()) for h in handle][1:]
+
+    def _image(self, seed, **kwargs):
+        rng = np.random.default_rng(seed)
+        return fits.ImageHDU((1000 + 30 * rng.standard_normal((64, 64))).astype(np.float32), **kwargs)
+
+    def test_a_card_without_a_keyword(self):
+        hdu = self._image(1)
+        hdu.header["OBJECT"] = "M31"
+        hdu.header.append(fits.Card("", "/ WFC CCD KEYWORDS"))
+        ((name, header),) = self._run([hdu])
+        self.assertEqual((name, header["OBJECT"]), ("MAP_HDU1", "M31"))
+
+    def test_errors_and_quality_flags_beside_sci_are_not_images_of_the_sky(self):
+        hdus = [self._image(v, name=name, ver=v) for v in (1, 2) for name in ("SCI", "ERR", "DQ")]
+        self.assertEqual([name for name, _header in self._run(hdus)], ["MAP_HDU1", "MAP_HDU4"])
+
+    def test_amplifiers_that_share_a_ccd_name(self):
+        hdus = [self._image(i) for i in range(3)]
+        for hdu, ccd in zip(hdus, ("BI5-36", "BI5-36", "BI11-33")):
+            hdu.header["CCDNAME"] = ccd
+        names = [name for name, _header in self._run(hdus)]
+        self.assertEqual(names, ["MAP_BI5-36-HDU1", "MAP_BI5-36-HDU2", "MAP_BI11-33"])
 
 
 class TestBoundedHduWindow(unittest.TestCase):

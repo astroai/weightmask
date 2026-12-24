@@ -7,6 +7,7 @@ import argparse
 import os
 import sys
 import time
+from collections import Counter
 from typing import Optional
 
 import fitsio
@@ -252,77 +253,59 @@ def _image_shape(header):
     return (ny, nx)
 
 
+def _detector_keys(handle):
+    """(HDU index, detector key) of every image of ``handle`` that names its CCD.
+
+    The key is the CCD name, the shape and the image's turn among those that share both:
+    a file with one HDU per amplifier repeats the CCD name.
+    """
+    turns = Counter()
+    for index in range(len(handle)):
+        try:
+            header = handle[index].read_header()
+        except Exception:
+            continue
+        name = _ccd_name(header)
+        shape = _image_shape(header)
+        if name and shape:
+            yield index, (name, shape, turns[name, shape])
+            turns[name, shape] += 1
+
+
 def build_persistence_priors(science_path, hdus, other_paths, min_other=2):
-    """Per-HDU column/row prior from other exposures of the same CCD.
+    """Per-HDU column/row prior from other exposures of the same detector.
 
     Each other file is streamed once and its extensions are dispatched to the
-    matching CCD name, so the cost is one pass per file rather than one per
-    (CCD name, file) pair. Each (name, file) pair contributes at most one
-    frame: the first name-matching extension with a compatible shape.
+    science HDU with the same key (see ``_detector_keys``), so the cost is one pass
+    per file, and a file contributes at most one frame to a detector.
     """
-    names = {}
-    shapes = {}
     with fitsio.FITS(science_path, "r") as science:
-        for index in hdus:
-            if index >= len(science):
-                continue
-            header = science[index].read_header()
-            name = _ccd_name(header)
-            shape = _image_shape(header)
-            if name and shape:
-                names[index] = name
-                shapes[index] = shape
-    by_name = {}
-    for index, name in names.items():
-        by_name.setdefault(name, []).append(index)
+        keys = {index: key for index, key in _detector_keys(science) if index in hdus}
 
-    name_shape = {name: shapes[indexes[0]] for name, indexes in by_name.items()}
-
-    # Stream each other file once, dispatching extensions to the matching CCD
-    # name. Each (name, file) pair contributes at most one frame: the first
-    # name-matching extension with a compatible shape.
-    accumulators = {
-        name: PersistenceProfileAccumulator(shape, min_other=min_other) for name, shape in name_shape.items()
-    }
+    accumulators = {key: PersistenceProfileAccumulator(key[1], min_other=min_other) for key in keys.values()}
     distinct_paths = []
     for path in other_paths:
         if paths_alias(path, science_path) or any(paths_alias(path, previous) for previous in distinct_paths):
             continue
         distinct_paths.append(path)
         with fitsio.FITS(path, "r") as handle:
-            seen = set()
-            for ext in range(len(handle)):
-                try:
-                    header = handle[ext].read_header()
-                except Exception:
-                    continue
-                name = _ccd_name(header)
-                if name not in name_shape or name in seen:
-                    continue
-                if _image_shape(header) != name_shape[name]:
+            for ext, key in _detector_keys(handle):
+                if key not in accumulators:
                     continue
                 try:
                     data = np.ascontiguousarray(handle[ext].read(), dtype=np.float32)
                 except (OSError, TypeError, ValueError) as exc:
                     print(f"  WARNING: cannot read persistence HDU {ext} from '{path}': {exc}")
                     continue
-                if data.shape != name_shape[name]:
-                    del data
-                    continue
-                seen.add(name)
-                accumulators[name].add(data)
+                if data.shape == key[1]:
+                    accumulators[key].add(data)
                 del data
 
-    priors = {}
-    for name, indexes in by_name.items():
-        accumulator = accumulators[name]
-        if accumulator.frame_count < int(min_other):
-            continue
-        mask = accumulator.mask()
-        for index in indexes:
-            if shapes[index] == mask.shape:
-                priors[index] = mask
-    return priors
+    return {
+        index: accumulators[key].mask()
+        for index, key in keys.items()
+        if accumulators[key].frame_count >= int(min_other)
+    }
 
 
 def load_configuration(config_path: Optional[str]) -> Optional[dict]:
@@ -353,6 +336,10 @@ def _validate_output_paths(paths, inputs):
     outputs.extend((paths.get("individual_mask_paths") or {}).values())
     checked = [path for path in inputs if path]
     for path in outputs:
+        directory = os.path.dirname(os.path.abspath(path))
+        if not os.path.isdir(directory):
+            print(f"ERROR: Output directory not found: {directory}")
+            return False
         for previous in checked:
             if paths_alias(path, previous):
                 print(f"ERROR: Output path '{path}' aliases an input or another output: '{previous}'.")

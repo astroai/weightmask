@@ -86,7 +86,7 @@ where `header_info` includes:
 | `timings` | Per-stage wall-clock seconds |
 | `streaks` | What each streak stage found and accepted (absent when `streak_masking.enable` is false) |
 | `SAT_LVL`, `SAT_METH` | Saturation level in ADU, and the method that found it |
-| `GAIN_SRC` | Header keyword of the gain, or `GAINA+GAINB` |
+| `GAIN_SRC` | Header keyword of the gain, or `GAINA+GAINB`; `BUNIT` for pixels in electrons |
 
 Science input must be a nonempty 2-D array; supplied bad masks must match its
 shape and are interpreted as boolean pixel masks. Invalid shapes raise
