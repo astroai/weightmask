@@ -6,7 +6,7 @@ import numpy as np
 import scipy.ndimage as ndi
 from astropy.stats import mad_std
 from skimage.draw import line
-from skimage.measure import LineModelND, find_contours, label, ransac
+from skimage.measure import find_contours, label
 from skimage.morphology import dilation, disk
 from skimage.transform import hough_line, hough_line_peaks
 
@@ -142,6 +142,24 @@ def _sample_trail_strip(image, endpoints, strip_length, strip_width, interpolati
     }
 
 
+def _strip_pixels(strip, flagged):
+    """Rows and columns (with repeats) of the image pixels whose centres lie in ``flagged`` strip cells.
+
+    Rounding each cell to one pixel instead leaves about one pixel in eight of a
+    slanted trail unmasked, because the two unit grids are rotated.
+    """
+    origin, along, across = _strip_axes(strip, flagged.shape)
+    rows, columns = np.nonzero(flagged)
+    # Half-pixel samples reach every pixel a cell overlaps; keep the centres inside.
+    cells = origin + rows[:, None] * along + columns[:, None] * across
+    samples = [cells + a * along + b * across for a in (-0.25, 0.25) for b in (-0.25, 0.25)]
+    pixels = np.rint(np.concatenate(samples)).astype(int)
+    row, column = (np.rint((pixels - origin) @ axis).astype(int) for axis in (along, across))
+    inside = (row >= 0) & (row < flagged.shape[0]) & (column >= 0) & (column < flagged.shape[1])
+    inside[inside] = flagged[row[inside], column[inside]]
+    return pixels[inside].T
+
+
 def _strip_background(sampled, sideband):
     """Row background and robust noise of a sampled strip from its sidebands.
 
@@ -245,72 +263,75 @@ def _largest_contiguous_run(mask_1d, max_gap=0, min_run_length=1, valid=None):
     return keep
 
 
-def _strided_slopes(rows, cols):
-    """Column slopes between rows 1, 2 and 4 samples apart that are at least 4 rows apart."""
-    slopes = []
-    for stride in (1, 2, 4):
-        for k in range(0, len(rows) - stride, stride):
-            dr = rows[k + stride] - rows[k]
-            if dr >= 4:
-                slopes.append((cols[k + stride] - cols[k]) / dr)
-    return slopes
+def _rows_with_flux(significance, window=33, threshold=4.0):
+    """Strip rows around which the trail's own columns hold significant flux.
+
+    One pixel above a low cut is no evidence for a row: across ten columns the
+    noise alone supplies one half of the time, which runs a trail on past its end
+    and drops rows of a faint one. The sum over ``window`` rows tells the two
+    apart. Pixels are clipped so that a star's remnant cannot stand in for it.
+    """
+    known = np.isfinite(significance)
+    kernel = np.ones(window)
+    flux = np.convolve(np.where(known, np.clip(significance, -3.0, 3.0), 0.0).sum(axis=1), kernel, mode="same")
+    count = np.convolve(known.sum(axis=1), kernel, mode="same")
+    return known.any(axis=1) & (flux > threshold * np.sqrt(count))
 
 
-def _refit_endpoints_from_strip(strip, centered, inside):
-    """Refit trail endpoints from across-strip flux centroids (one robust pass).
+def _strip_axes(strip, shape):
+    """Image ``(y, x)`` of a strip's first cell and of one step along and across it."""
+    x, y = (strip[name].astype(np.float64) for name in ("x_coords", "y_coords"))
+    origin = np.array([y[0, 0], x[0, 0]])
+    along = (np.array([y[-1, 0], x[-1, 0]]) - origin) / (shape[0] - 1)
+    across = (np.array([y[0, -1], x[0, -1]]) - origin) / (shape[1] - 1)
+    return origin, along, across
 
-    Hough-segment clustering leaves ~1-2° angle errors; over a 256px strip the
-    trail drifts ~10px across the strip and the support blooms to 12-20 rows.
-    A centroid fit per strip row recovers the true line; callers re-sample the
-    strip once at the corrected angle. Returns new clipped endpoints or None.
+
+def _refit_endpoints_from_strip(strip, centered, bg_std):
+    """Refit the trail's endpoints to the ridge it leaves in blocks of strip rows.
+
+    A Hough bin is one degree wide, so over a CCD a candidate can miss either end
+    of its trail by tens of pixels. One row of a faint trail says nothing about
+    where the trail is, but the mean profile of a block of rows does; the line
+    through the block peaks is the trail. Returns new endpoints, or ``None`` when
+    the blocks do not agree on a line or the present one is already right.
     """
     h, w = centered.shape
-    weights = np.where(inside & np.isfinite(centered), np.clip(centered, 0.0, None), 0.0)
-    wsum = weights.sum(axis=1)
-    valid = wsum > 0
-    if int(np.count_nonzero(valid)) < 8:
+    block = int(np.clip(h // 32, 8, 96))
+    n_blocks = h // block
+    if n_blocks < 3:
         return None
-    cols = np.arange(w, dtype=np.float64)
-    cent = (weights[valid] @ cols) / wsum[valid]
-    rows = np.nonzero(valid)[0].astype(np.float64)
-    # Consensus Theil-Sen: every valid row votes once (bright stars span few
-    # rows and lose the median), then one inlier refit. No consensus -> None.
-    sel = np.linspace(0, len(rows) - 1, min(len(rows), 41)).astype(int)
-    r, c = rows[sel], cent[sel]
-    slopes = _strided_slopes(r, c)
-    if not slopes:
+    # Clipped, so that a star's remnant weighs no more than the trail.
+    clipped = np.clip(centered[: n_blocks * block] / bg_std, -3.0, 3.0).reshape(n_blocks, block, w)
+    known = np.isfinite(clipped)
+    box = np.ones((1, 5))
+    flux = ndi.convolve(np.where(known, clipped, 0.0).sum(axis=1), box, mode="constant")
+    significance = flux / np.sqrt(
+        np.maximum(ndi.convolve(known.sum(axis=1).astype(np.float64), box, mode="constant"), 1)
+    )
+    peaks = np.argmax(significance, axis=1)
+    found = np.flatnonzero(significance[np.arange(n_blocks), peaks] > 5.0)
+    if found.size < 3:
         return None
-    slope = float(np.median(slopes))
-    icept = float(np.median(c - slope * r))
-    resid = np.abs(c - (slope * r + icept))
-    inl = resid <= max(3.0, 2.0 * float(np.median(resid)))
-    if float(np.mean(inl)) < 0.5 or int(np.count_nonzero(inl)) < 8:
-        return None  # rows disagree: star soup, not one line; keep geometry
-    if float(r[inl].max() - r[inl].min()) < 100:
-        return None  # consensus spans a star, not the strip; keep geometry
-    r2, c2 = r[inl], c[inl]
-    slopes2 = _strided_slopes(r2, c2)
-    if slopes2:
-        slope = float(np.median(slopes2))
-        icept = float(np.median(c2 - slope * r2))
+    offsets = np.clip(peaks[found, None] + np.arange(-4, 5), 0, w - 1)
+    weights = np.maximum(significance[found[:, None], offsets], 0.0)
+    columns = (weights * offsets).sum(axis=1) / weights.sum(axis=1)
+    rows = (found + 0.5) * block - 0.5
+
+    first, second = np.triu_indices(rows.size, k=1)
+    slope = np.median((columns[second] - columns[first]) / (rows[second] - rows[first]))
+    residual = columns - slope * rows
+    agree = np.abs(residual - np.median(residual)) <= 3.0
+    if np.count_nonzero(agree) < 3 or 2 * np.count_nonzero(agree) < rows.size:
+        return None  # star soup, not one line
+    if np.ptp(rows[agree]) < 100:
+        return None  # a star, not the strip
+    slope, start = np.polyfit(rows[agree], columns[agree], 1)
     if abs(slope) * h < 0.25:
         return None  # sub-pixel drift over the strip; resampling buys nothing
-    x_coords, y_coords = strip["x_coords"], strip["y_coords"]
-
-    def _image_at(row_f, col_f):
-        ri = min(h - 1, max(0, int(round(row_f))))
-        ci = min(w - 1, max(0, int(round(col_f))))
-        return float(np.median(x_coords[max(0, ri - 1) : ri + 2, ci])), float(
-            np.median(y_coords[max(0, ri - 1) : ri + 2, ci])
-        )
-
-    x0, y0 = _image_at(0, icept)
-    x1, y1 = _image_at(h - 1, icept + slope * (h - 1))
-    if not all(np.isfinite(v) for v in (x0, y0, x1, y1)):
-        return None
-    if np.hypot(x1 - x0, y1 - y0) < 20:
-        return None
-    return ((x0, y0), (x1, y1))
+    origin, along, across = _strip_axes(strip, centered.shape)
+    ends = [origin + row * along + (start + slope * row) * across for row in (0, h - 1)]
+    return tuple((float(x), float(y)) for y, x in ends)
 
 
 def _rejected(shape, reason, support_width=0, row_hit_fraction=0.0, mask_pixels=0):
@@ -367,7 +388,13 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
     min_row_run = mask_cfg["min_row_run"] if max_row_gap > 0 else 0
 
     def _support(centered, inside, bg_std):
-        """Padded support columns, row hits and observed rows of one sampled strip."""
+        """Padded support columns, their core width, row hits and observed rows of one sampled strip.
+
+        The support is every column above the noise cut, so it widens with the
+        brightness of the trail. The core stops at half the profile's peak: it is
+        what says whether the feature is narrow, and the same for a faint trail
+        and a bright one.
+        """
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=RuntimeWarning)
             profile = np.nanpercentile(centered, profile_percentile, axis=0)
@@ -378,22 +405,37 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
         sup = np.isfinite(profile) & (profile > profile_sigma * bg_std)
         sup &= np.isfinite(col_hit) & (col_hit >= min_col_hit_fraction)
         sup = _largest_near_center(sup)
-        if np.any(sup) and padding > 0:
-            sup = ndi.binary_dilation(sup, structure=np.ones(2 * padding + 1, dtype=bool))
+        if not np.any(sup):
+            return sup, 0, np.zeros(centered.shape[0], dtype=bool), None
+        core = sup & (profile >= 0.5 * np.max(profile[sup]))
+        if padding > 0:
+            sup, core = (ndi.binary_dilation(cols, structure=np.ones(2 * padding + 1)) for cols in (sup, core))
+        width = int(np.count_nonzero(core))
         hits = np.any(hot & sup[np.newaxis, :], axis=1)
         hits = ndi.binary_closing(hits, structure=np.ones(2 * padding + 1, dtype=bool))
-        observed = np.any(np.isfinite(centered[:, sup]), axis=1) if is_hough else None
-        hits = _largest_contiguous_run(hits, max_gap=max_row_gap, min_run_length=min_row_run, valid=observed)
-        return sup, hits, observed
+        if not is_hough:
+            return sup, width, _largest_contiguous_run(hits), None
+        # A row mostly under the existing mask is no evidence that the trail stops.
+        observed = 2 * np.count_nonzero(np.isfinite(centered[:, sup]), axis=1) >= np.count_nonzero(sup)
+        lit = _rows_with_flux(centered[:, sup] / bg_std)
+        rows = _largest_contiguous_run(lit, max_gap=max_row_gap, min_run_length=min_row_run, valid=observed)
+        # The window reaches past the ends of the trail; its last hit does not.
+        ends = np.flatnonzero(rows & hits)
+        if not ends.size:
+            return sup, width, np.zeros_like(rows), observed
+        rows |= lit & ~observed
+        rows[: ends[0]] = False
+        rows[ends[-1] + 1 :] = False
+        return sup, width, rows, observed
 
     def _support_count(centered, inside, bg_std):
-        # Padded support width for one sampled geometry (argmin criterion).
+        # Padded core width for one sampled geometry (argmin criterion).
         # A narrower refit is useful only if it still supports a coherent trail.
         # Otherwise a short noise fragment can replace and erase a valid line.
-        sup, hits, _observed = _support(centered, inside, bg_std)
+        _sup, width, hits, _observed = _support(centered, inside, bg_std)
         if np.count_nonzero(hits) < min_row_hits or np.mean(hits) < min_row_hit_fraction:
             return 0
-        return int(np.count_nonzero(sup))
+        return width
 
     def _better(w_new, w_cur):
         # Empty support (no detection) never wins: prefer any detection,
@@ -432,7 +474,7 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
         if _pass == 0:
             width0 = _support_count(centered, inside, bg_std)
             bundle0 = (strip, sampled, inside, bg_med, bg_std, row_bg, centered)
-            refit = _refit_endpoints_from_strip(strip, centered, inside)
+            refit = _refit_endpoints_from_strip(strip, centered, bg_std)
             if refit is None:
                 break
             endpoints = refit
@@ -494,8 +536,7 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
                             fcen,
                         )
 
-    support_cols, row_hits, observed = _support(centered, inside, bg_std)
-    support_width = int(np.count_nonzero(support_cols))
+    support_cols, support_width, row_hits, observed = _support(centered, inside, bg_std)
     if not support_width:
         return _rejected(data_sub.shape, "no_support")
     if support_width > max_support_width:
@@ -529,20 +570,18 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
     if padding > 0:
         refined_strip = ndi.binary_dilation(refined_strip, structure=np.ones((3, 2 * padding + 1), dtype=bool))
 
-    yy = np.rint(strip["y_coords"][refined_strip]).astype(int)
-    xx = np.rint(strip["x_coords"][refined_strip]).astype(int)
+    yy, xx = _strip_pixels(strip, refined_strip)
     valid = (yy >= 0) & (yy < data_sub.shape[0]) & (xx >= 0) & (xx < data_sub.shape[1])
-    if np.count_nonzero(valid) < min_mask_pixels:
-        return _rejected(
-            data_sub.shape, "few_mask_pixels", support_width, row_hit_fraction, int(np.count_nonzero(valid))
-        )
-
     mask = np.zeros(data_sub.shape, dtype=bool)
     mask[yy[valid], xx[valid]] = True
+    mask_pixels = int(np.count_nonzero(mask))
+    if mask_pixels < min_mask_pixels:
+        return _rejected(data_sub.shape, "few_mask_pixels", support_width, row_hit_fraction, mask_pixels)
+
     return mask, {
         "support_width": support_width,
         "row_hit_fraction": row_hit_fraction,
-        "mask_pixels": int(np.count_nonzero(mask)),
+        "mask_pixels": mask_pixels,
         "occluded_geometry": occluded_geometry,
     }
 
@@ -624,6 +663,15 @@ def _refine_hough_peak(H, thetas, rhos, ti, ri):
     return float(np.degrees(thetas[ti])) + off_t * d_theta, float(rhos[ri]) + off_r * d_rho
 
 
+def _repeats(refined, accepted_mask):
+    """True when ``refined`` is a second, poorer estimate of a line already accepted.
+
+    A candidate a degree or two off still confirms against the same trail, and
+    its mask would add a sliver of sky at either end.
+    """
+    return 2 * np.count_nonzero(refined & accepted_mask) > np.count_nonzero(refined)
+
+
 def _detect_streaks_houghpeaks(data_sub, bkg_rms_map, existing_mask, config, predictions=None):
     """Find full-span trails as accumulator peaks of a binned standard Hough.
 
@@ -697,7 +745,11 @@ def _detect_streaks_houghpeaks(data_sub, bkg_rms_map, existing_mask, config, pre
                 data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask=existing_mask, detect_img=detect_img
             )
             conf = _score_candidate(candidate, refined, refine_info, existing_mask)
-            if np.count_nonzero(refined) >= min_refined_mask_pixels and conf >= confidence_threshold:
+            if (
+                np.count_nonzero(refined) >= min_refined_mask_pixels
+                and conf >= confidence_threshold
+                and not _repeats(refined, streak_mask)
+            ):
                 streak_mask |= refined
                 accepted.append({"theta_deg": theta_deg, "rho": rho, "confidence": conf})
                 used.append((rho, theta_deg))
@@ -786,8 +838,11 @@ def _contour_candidates(data_sub, existing_mask, bkg_rms_map, config):
     return out
 
 
-def _detect_streaks_contours(data_sub, bkg_rms_map, existing_mask, config):
-    """Confirm contour-morphology candidates with the strip profiler."""
+def _detect_streaks_contours(data_sub, bkg_rms_map, existing_mask, config, accepted_mask=None):
+    """Confirm contour-morphology candidates with the strip profiler.
+
+    ``accepted_mask`` holds the trails the Hough stage already accepted.
+    """
     cfg = config["contour_params"]
     mask_cfg = config["mask_params"]
     if not cfg["enable"]:
@@ -799,17 +854,61 @@ def _detect_streaks_contours(data_sub, bkg_rms_map, existing_mask, config):
     print(f"    Contour stage proposed {len(candidates)} candidate(s).")
     detect_img = _significance_image(data_sub, bkg_rms_map, existing_mask) if candidates else None
     streak_mask = np.zeros(data_sub.shape, dtype=bool)
+    known = np.zeros(data_sub.shape, dtype=bool) if accepted_mask is None else accepted_mask.copy()
     accepted = []
     for candidate in candidates:
         refined, refine_info = _refine_trail_mask(
             data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask=existing_mask, detect_img=detect_img
         )
         conf = _score_candidate(candidate, refined, refine_info, existing_mask)
-        if np.count_nonzero(refined) >= min_refined_mask_pixels and conf >= confidence_threshold:
+        if (
+            np.count_nonzero(refined) >= min_refined_mask_pixels
+            and conf >= confidence_threshold
+            and not _repeats(refined, known)
+        ):
             streak_mask |= refined
+            known |= refined
             accepted.append({"angle_deg": candidate["angle_deg"], "confidence": conf})
     print(f"    Contour stage accepted {len(accepted)} trail(s).")
     return streak_mask, accepted, {"candidates": len(candidates), "accepted_count": len(accepted)}
+
+
+def _ransac_line(points, threshold, trials):
+    """Boolean inliers of the best line through two of the integer ``points``, or ``None``.
+
+    The draws and the choice (most inliers, then least scatter) are those of
+    ``skimage.measure.ransac``, but the trials are scored in batches, which takes
+    a crowded CCD from a minute to seconds. Distances compare exact integer cross
+    products, so the choice does not depend on the platform's rounding.
+    """
+    if trials < 1:
+        return None
+    rng = np.random.default_rng(0)
+    pairs = np.array([rng.choice(len(points), 2, replace=False) for _ in range(trials)])
+    points = points.astype(np.float64)
+    start = points[pairs[:, 0]]
+    step = points[pairs[:, 1]] - start
+    normal = np.stack([-step[:, 1], step[:, 0]])
+    offset = np.sum(normal * start.T, axis=0)
+    limit = threshold * np.hypot(step[:, 0], step[:, 1])
+
+    def cross(chosen):
+        return points @ normal[:, chosen] - offset[chosen]
+
+    batches = np.array_split(np.arange(trials), range(32, trials, 32))
+    counts = np.concatenate([np.count_nonzero(np.abs(cross(b)) < limit[b], axis=0) for b in batches])
+    best = np.flatnonzero(counts == counts.max())
+    if best.size > 1:
+        scatter = [np.sum(cross(k) ** 2) / np.sum(step[k] ** 2) for k in best]
+        best = best[[int(np.argmin(scatter))]]
+    return np.abs(cross(best[0])) < limit[best[0]]
+
+
+def _near_line_through(points, members, threshold):
+    """Which ``points`` lie within ``threshold`` of the least-squares line through ``members``."""
+    origin = members.mean(axis=0)
+    _values, vectors = np.linalg.eigh(np.cov((members - origin).T))
+    return np.abs((points - origin) @ vectors[:, 0]) <= threshold
 
 
 def _detect_trails_sparse_ransac(data_sub, bkg_rms_map, existing_mask, config):
@@ -866,23 +965,11 @@ def _detect_trails_sparse_ransac(data_sub, bkg_rms_map, existing_mask, config):
             stride = np.linspace(0, len(coords) - 1, max_candidates).astype(np.intp)
             fit_coords = coords[stride]
         print(f"--> Using sparse RANSAC trail detection ({len(coords)} candidate points, {len(fit_coords)} fitted)")
-        try:
-            model, inliers = ransac(
-                fit_coords,
-                LineModelND,
-                min_samples=2,
-                residual_threshold=residual_threshold,
-                max_trials=max_trials,
-                rng=0,
-            )
-        except Exception as e:
-            print(f"    Sparse RANSAC failed: {e}")
-            break
-
+        inliers = _ransac_line(fit_coords, residual_threshold, max_trials)
         if inliers is None or np.count_nonzero(inliers) < min_inliers:
             break
         if len(fit_coords) != len(coords):
-            inliers = model.residuals(coords) <= residual_threshold
+            inliers = _near_line_through(coords, fit_coords[inliers], residual_threshold)
             if np.count_nonzero(inliers) < min_inliers:
                 break
 
@@ -1002,7 +1089,7 @@ def _component_geometry(labeled, n_components):
     reconstructing coordinates for every pixel of a MegaCam HDU would cost more
     memory than the rest of the stage.
     """
-    names = ("size", "angle_deg", "length_px", "elongation")
+    names = ("size", "x", "y", "angle_deg", "length_px", "elongation")
     if n_components <= 0:
         return {name: np.zeros(1, dtype=np.float64) for name in names}
     labeled = np.asarray(labeled)
@@ -1038,6 +1125,8 @@ def _component_geometry(labeled, n_components):
     minor = np.maximum(0.5 * trace - discriminant, 0.0)
     return {
         "size": counts,
+        "x": mean_x,
+        "y": mean_y,
         "angle_deg": _normalize_angle_deg(0.5 * np.degrees(np.arctan2(2.0 * cov_xy, var_x - var_y))),
         "length_px": np.sqrt(np.maximum(12.0 * major, 0.0)),
         "elongation": np.sqrt(major / np.maximum(minor, 1e-12)),
@@ -1113,6 +1202,10 @@ def _axis_aligned_band(length_px, angle_deg, shape, span_fraction=0.75):
     return (along_rows & (length_px >= span_fraction * width)) | (along_columns & (length_px >= span_fraction * height))
 
 
+# Wider than a trail and its drift across a CCD at the family's angular precision.
+_FAMILY_LINE_WIDTH_PX = 12.0
+
+
 def frame_trail_family(data_sub, bkg_rms_map, existing_mask=None, config=None):
     """The frame's own star-trail angle, length and population, or ``None``.
 
@@ -1168,7 +1261,12 @@ def frame_trail_family(data_sub, bkg_rms_map, existing_mask=None, config=None):
     if spread > max_spread_deg:
         return None
     within = np.abs(_angular_distance_deg(geometry["angle_deg"][member], angle)) <= max(3.0 * spread, mode_window_deg)
-    if int(np.count_nonzero(within)) < min_sources:
+    # A satellite trail that breaks into pieces supplies any number of elongated
+    # sources at one angle, all on one line, and would be vetoed as its own
+    # family. Trailed stars lie on as many lines as there are stars.
+    theta = np.radians(angle)
+    offsets = (geometry["y"] * np.cos(theta) - geometry["x"] * np.sin(theta))[member][within]
+    if np.unique(np.floor(offsets / _FAMILY_LINE_WIDTH_PX)).size < min_sources:
         return None
     length = float(np.median(geometry["length_px"][member][within]))
     if not np.isfinite(length) or length <= 0:
@@ -1303,7 +1401,6 @@ def detect_streaks(data_sub, bkg_rms_map, existing_mask, config):
     streak_mask_bool = np.zeros(data_sub.shape, dtype=bool)
     report = {"houghpeaks": {}, "contours": {}, "sparse_ransac": None}
     mask_cfg = config["mask_params"]
-    min_streak_px = mask_cfg["min_mask_pixels"]
     family_cfg = config["star_trail_veto"]
     family = None
     veto_dropped = {"components": 0, "px": 0}
@@ -1337,7 +1434,7 @@ def detect_streaks(data_sub, bkg_rms_map, existing_mask, config):
     hp_mask = _veto(hp_mask)
     streak_mask_bool |= hp_mask
     report["houghpeaks"] = {"accepted": hp_accepted, **hp_debug}
-    ct_mask, ct_accepted, ct_debug = _detect_streaks_contours(data_sub, bkg_rms_map, existing_mask, config)
+    ct_mask, ct_accepted, ct_debug = _detect_streaks_contours(data_sub, bkg_rms_map, existing_mask, config, hp_mask)
     ct_mask = _veto(ct_mask)
     streak_mask_bool |= ct_mask
     report["contours"] = {"accepted": ct_accepted, **ct_debug}
@@ -1362,6 +1459,10 @@ def detect_streaks(data_sub, bkg_rms_map, existing_mask, config):
         print(f"    [streak] sparse RANSAC pass (t+{time.time() - streak_t0:.1f}s)...")
         sparse_mask = _detect_trails_sparse_ransac(data_sub, bkg_rms_map, residual_existing, config)
         sparse_mask = _veto(sparse_mask)
+        if config["profile_accept"]:
+            sparse_mask = _gate_mask_by_profile(
+                sparse_mask, max_half_width=mask_cfg["max_support_width"] / 2.0, min_pixels=mask_cfg["min_mask_pixels"]
+            )
         streak_mask_bool |= sparse_mask
         report["sparse_ransac"] = int(np.count_nonzero(sparse_mask))
     else:
@@ -1374,20 +1475,13 @@ def detect_streaks(data_sub, bkg_rms_map, existing_mask, config):
             f"{veto_dropped['px']} px parallel to the field's own trails."
         )
 
-    half_width = mask_cfg["max_support_width"] / 2.0
-    if config["profile_accept"]:
-        streak_mask_bool = _gate_mask_by_profile(streak_mask_bool, max_half_width=half_width, min_pixels=min_streak_px)
-
     if predictions:
         # Predictions are added after every evidence gate. They cannot reject
         # a confirmed component or supply support for another prediction.
         inferred_mask = np.zeros_like(streak_mask_bool)
         for (yy, xx, occluded), candidate_mask in predictions:
             # Unrelated crossing trails cannot revive a vetoed candidate.
-            confirmed = _veto(candidate_mask)
-            if config["profile_accept"]:
-                confirmed = _gate_mask_by_profile(confirmed, max_half_width=half_width, min_pixels=min_streak_px)
-            confirmed &= streak_mask_bool
+            confirmed = _veto(candidate_mask) & streak_mask_bool
             max_gap = mask_cfg["max_row_gap"]
             row_hits = _largest_contiguous_run(
                 np.any(confirmed[yy, xx], axis=1),

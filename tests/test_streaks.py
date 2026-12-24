@@ -110,7 +110,8 @@ class TestStreaks(unittest.TestCase):
         for seed in range(30):
             data_sub, source, source_signal, truth = self._clutter_scene(seed, trail=True)
             masked = self._detect_quietly(data_sub, source, self._config())
-            eval_truth = binary_dilation(truth, iterations=5)
+            # The confirmed band is 12 px wide: a support of 8 and 2 px of padding a side.
+            eval_truth = binary_dilation(truth, iterations=6)
             true_positive = int(np.count_nonzero(masked & eval_truth))
             predicted = int(np.count_nonzero(masked))
             precision = true_positive / predicted if predicted else 0.0

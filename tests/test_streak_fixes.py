@@ -1,10 +1,9 @@
 """Streak behavior regression tests (kept with the streak overhaul commit)."""
 
 import unittest
-import warnings
+from unittest.mock import patch
 
 import numpy as np
-from skimage.measure import LineModelND
 
 import weightmask.streaks as streaks
 from benchmarks.streak_inject import trail_flux, trail_recall
@@ -82,19 +81,16 @@ class TestResidualRansac(unittest.TestCase):
         image[rng.integers(0, 600, 12000), rng.integers(0, 600, 12000)] = 8.0
 
         calls = {"n": 0, "sizes": []}
-        real = streaks.ransac
+        real = streaks._ransac_line
 
-        def counting(coords, model, **kwargs):
+        def counting(points, *args):
             calls["n"] += 1
-            calls["sizes"].append(len(coords))
-            return real(coords, model, **kwargs)
+            calls["sizes"].append(len(points))
+            return real(points, *args)
 
-        streaks.ransac = counting
-        try:
-            config = _ransac_cfg(max_trials=50, max_candidates=5000, max_rejected=12)
+        config = _ransac_cfg(max_trials=50, max_candidates=5000, max_rejected=12)
+        with patch.object(streaks, "_ransac_line", side_effect=counting):
             mask = streaks._detect_trails_sparse_ransac(image, np.ones_like(image), None, config)
-        finally:
-            streaks.ransac = real
         self.assertFalse(np.any(mask))
         self.assertGreaterEqual(calls["n"], 1)
         self.assertLessEqual(calls["n"], 13)
@@ -114,24 +110,15 @@ class TestResidualRansac(unittest.TestCase):
         rng = np.random.default_rng(5)
         image[rng.integers(0, 400, 5000), rng.integers(0, 400, 5000)] = 8.0  # the cap binds here
 
-        points = np.array([[200.0, 50.0], [200.0, 300.0]])
-        if hasattr(LineModelND, "from_estimate"):
-            model = LineModelND.from_estimate(points)  # skimage >= 0.26
-        else:  # the spelling older supported versions have
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", FutureWarning)
-                model = LineModelND().estimate(points)
-        real = streaks.ransac
-
-        def fixed(coords, _model_cls, **kwargs):
-            return model, model.residuals(coords) <= kwargs["residual_threshold"]
+        def on_the_trail(points):
+            return np.abs(points[:, 0] - 200) <= 1.5
 
         def run(params):
-            streaks.ransac = fixed
-            try:
+            with (
+                patch.object(streaks, "_ransac_line", side_effect=lambda points, *_args: on_the_trail(points)),
+                patch.object(streaks, "_near_line_through", side_effect=lambda points, *_args: on_the_trail(points)),
+            ):
                 return streaks._detect_trails_sparse_ransac(image, np.ones_like(image), None, _ransac_cfg(**params))
-            finally:
-                streaks.ransac = real
 
         base = {"min_inliers": 25, "min_length": 100, "min_line_density": 0.6, "max_trails": 1}
         uncapped = run(dict(base))
