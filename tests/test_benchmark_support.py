@@ -1,7 +1,9 @@
 """Tiny checks for benchmark inputs, scoring and failure status; no benchmark runs."""
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import fitsio
 import numpy as np
@@ -215,11 +217,38 @@ def test_interrupted_download_is_not_a_successful_cache_entry(tmp_path):
             handle.write(b"partial FITS")
         raise OSError("connection lost")
 
-    with patch.object(download_data, "urlretrieve", side_effect=interrupted) as fetch:
+    with (
+        patch.object(download_data, "urlretrieve", side_effect=interrupted) as fetch,
+        patch.object(download_data.time, "sleep"),
+    ):
         assert not download_data.download_http("https://example.invalid/data", destination)
         assert not destination.exists()
+        attempts = fetch.call_count
         assert not download_data.download_http("https://example.invalid/data", destination)
+        assert fetch.call_count == 2 * attempts
+
+
+def test_a_dropped_connection_is_tried_again_and_a_missing_file_is_not(tmp_path):
+    destination = tmp_path / "science.fits"
+    failures = [ConnectionResetError("reset by peer")]
+
+    def flaky(_url, path):
+        if failures:
+            raise failures.pop()
+        Path(path).write_bytes(b"whole FITS")
+
+    with (
+        patch.object(download_data, "urlretrieve", side_effect=flaky) as fetch,
+        patch.object(download_data.time, "sleep"),
+    ):
+        assert download_data.download_http("https://example.invalid/data", destination)
+        assert destination.read_bytes() == b"whole FITS"
         assert fetch.call_count == 2
+
+    missing = HTTPError("https://example.invalid/none", 404, "not found", {}, None)
+    with patch.object(download_data, "urlretrieve", side_effect=missing) as fetch:
+        assert not download_data.download_http("https://example.invalid/none", tmp_path / "none.fits")
+        assert fetch.call_count == 1
 
 
 @pytest.mark.parametrize("quarantine", [download_data._quarantine_invalid_file, perf_megacam._quarantine_invalid])

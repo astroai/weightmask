@@ -35,6 +35,21 @@ def image_hdus(hdul, hdu=None) -> list:
     return hdus
 
 
+def nan_reduce(function, values, axis):
+    """``function(values, axis=axis)`` of a 2-D array, NaN along a row or column of nothing but NaN.
+
+    NumPy warns about such a row. HDUs run in threads, and a thread cannot silence
+    a warning without changing the filters of the others.
+    """
+    some = ~np.all(np.isnan(values), axis=axis)
+    if not np.any(some):
+        return np.full(some.shape, np.nan)
+    reduced = function(np.compress(some, values, axis=1 - axis), axis=axis)
+    result = np.full(some.shape, np.nan, dtype=reduced.dtype)
+    result[some] = reduced
+    return result
+
+
 def paths_alias(first, second):
     """Whether filenames refer to the same destination, including links."""
     if os.path.realpath(first) == os.path.realpath(second):

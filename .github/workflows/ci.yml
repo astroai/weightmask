@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -41,6 +41,20 @@ jobs:
       - run: python -m pip check
       - run: python -c "import importlib.metadata as metadata; import weightmask; from weightmask.cli import run_pipeline; from weightmask.reconstruct_sky import main; assert metadata.version('weightmask') == weightmask.__version__; print(weightmask.__version__)"
         working-directory: /tmp
+      - run: python -m pip install pytest
+      - name: Package tests on this Python
+        # The files left out test the benchmark, release and CI tools. They need
+        # pixi, astroquery, matplotlib or tomllib, and the `test` job runs them.
+        run: >-
+          python -m pytest -q
+          --ignore=tests/test_benchmark_evidence.py
+          --ignore=tests/test_benchmark_support.py
+          --ignore=tests/test_canfar_scripts.py
+          --ignore=tests/test_ci_workflow.py
+          --ignore=tests/test_perf_protocol.py
+          --ignore=tests/test_perf_report.py
+          --ignore=tests/test_release_machinery.py
+          --ignore=tests/test_support_matrix.py
 
   minimum-dependencies:
     runs-on: ubuntu-latest
@@ -71,7 +85,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: "3.14"
       - run: python -m pip install --upgrade pip
       - run: python -m pip install ".[torchfits]"
       - run: python -m pip install pytest

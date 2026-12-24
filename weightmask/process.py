@@ -5,17 +5,17 @@ from contextlib import contextmanager
 from typing import Optional, Tuple
 
 import numpy as np
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, map_coordinates
 
 from . import MASK_DTYPE, QUALITY_BITS
 from .background import estimate_background, sky_to_mesh
-from .bad import compute_flat_bad_mask, detect_non_illuminated
+from .bad import compute_flat_bad_mask, detect_bad_columns, detect_blanked_pixels, detect_non_illuminated
 from .config import resolve_config
 from .cosmics import detect_cosmic_rays
 from .objects import detect_objects
 from .satur import detect_saturated_pixels, grow_bleed_trails
 from .streaks import detect_streaks
-from .variance import amplifier_gain_map, calculate_inverse_variance
+from .variance import amplifier_gain_map, amplifier_sections, calculate_inverse_variance, level_amplifiers
 from .weight import generate_weight_and_confidence
 
 
@@ -71,32 +71,43 @@ def _first_present_keyword(header, key_cfg):
     return next((key for key, _value in _header_candidates(header, key_cfg)), None)
 
 
+def _fill_from_surroundings(values, known, target, sigma):
+    """``values`` with each ``target`` pixel replaced by the Gaussian-weighted mean of the ``known`` ones.
+
+    The kernel is a mesh box wide, so sums over blocks of ``sigma / 16`` pixels
+    carry it to well under 1% of the sky's own variation, without a full-frame
+    smoothing. A pixel no known one reaches keeps its value.
+    """
+    filled = np.array(values, copy=True)
+    step = max(1, int(sigma // 16))
+    rows, cols = (np.arange(0, size, step) for size in values.shape)
+
+    def smooth(plane):
+        blocks = np.add.reduceat(np.add.reduceat(plane, rows, axis=0, dtype=np.float64), cols, axis=1)
+        return gaussian_filter(blocks, sigma=sigma / step, mode="nearest")
+
+    pixels = np.nonzero(target)
+    at = [(index + 0.5) / step - 0.5 for index in pixels]
+    weights = map_coordinates(smooth(known), at, order=1, mode="nearest") / step**2
+    totals = map_coordinates(smooth(np.where(known, values, 0.0)), at, order=1, mode="nearest") / step**2
+    reached = weights > 1e-6
+    filled[tuple(index[reached] for index in pixels)] = totals[reached] / weights[reached]
+    return filled
+
+
 def _detection_background_views(sky_cal, rms_cal, candidate_mask, mesh_box):
     """Build detector-only sky/RMS views from calibrated maps."""
-    sky_det = np.array(sky_cal, copy=True)
-    rms_det = np.array(rms_cal, copy=True)
     support = np.asarray(candidate_mask, dtype=bool)
     if not np.any(support):
-        return sky_det, rms_det
+        return np.array(sky_cal, copy=True), np.array(rms_cal, copy=True)
     sigma = max(float(mesh_box), 1.0)
-    outside = (~support) & np.isfinite(sky_cal)
-    weights = gaussian_filter(outside.astype(np.float32), sigma=sigma, mode="nearest")
-    values = gaussian_filter(np.where(outside, sky_cal, 0.0).astype(np.float32), sigma=sigma, mode="nearest")
-    valid_weights = weights > 1e-6
-    interpolated = np.divide(values, weights, out=np.array(sky_cal, copy=True), where=valid_weights)
-    sky_det[support] = interpolated[support]
-    invalid_rms = support & (~np.isfinite(rms_cal) | (rms_cal <= 0))
-    if np.any(invalid_rms):
-        rms_outside = outside & np.isfinite(rms_cal) & (rms_cal > 0)
-        rms_weights = gaussian_filter(rms_outside.astype(np.float32), sigma=sigma, mode="nearest")
-        rms_values = gaussian_filter(
-            np.where(rms_outside, rms_cal, 0.0).astype(np.float32), sigma=sigma, mode="nearest"
-        )
-        rms_interpolated = np.divide(
-            rms_values, rms_weights, out=np.array(rms_cal, copy=True), where=rms_weights > 1e-6
-        )
-        rms_det[invalid_rms] = rms_interpolated[invalid_rms]
-    return sky_det, rms_det
+    outside = ~support & np.isfinite(sky_cal)
+    sky_det = _fill_from_surroundings(sky_cal, outside, support, sigma)
+    measured = np.isfinite(rms_cal) & (rms_cal > 0)
+    invalid_rms = support & ~measured
+    if not np.any(invalid_rms):
+        return sky_det, np.array(rms_cal, copy=True)
+    return sky_det, _fill_from_surroundings(rms_cal, outside & measured, invalid_rms, sigma)
 
 
 def _header_lookup(header, key_cfg, default):
@@ -212,9 +223,10 @@ def process_image(
         if badpix_mask is not None:
             bad_mask = bad_mask | badpix_mask
         nodata_mask = ~np.isfinite(sci_data_full) | detect_non_illuminated(sci_shape, sci_hdr)
+        nodata_mask |= detect_blanked_pixels(sci_data_full, config["no_data"], nodata_mask | bad_mask)
         n_nodata = int(np.count_nonzero(nodata_mask))
         if n_nodata:
-            print(f"    Masking {n_nodata} non-finite or non-illuminated pixels NO_DATA.")
+            print(f"    Masking {n_nodata} non-finite, non-illuminated or blanked pixels NO_DATA.")
     final_mask_int[bad_mask] |= QUALITY_BITS["BAD"]
     final_mask_int[nodata_mask] |= QUALITY_BITS["NO_DATA"]
 
@@ -233,6 +245,8 @@ def process_image(
     print("  Calculating preliminary background RMS...")
     with _timed(timings, "background_prelim"):
         prelim_bkg_map, prelim_bkg_rms = estimate_background(sci_data_full, interim_mask_bool, sep_bg_cfg)
+    if prelim_bkg_map is None:
+        raise RuntimeError("background estimation failed")
 
     # --- 1.5 Bleed Trail (Blooming) Masking ---
     with _timed(timings, "bleed"):
@@ -244,6 +258,17 @@ def process_image(
             final_mask_int[new_bleed_pixels] |= QUALITY_BITS["SAT"]
             interim_mask_bool |= new_bleed_pixels
             print(f"      Added {np.count_nonzero(new_bleed_pixels)} bleed trail pixels.")
+
+    # --- 1.6 Bad Columns That Only the Sky Shows ---
+    with _timed(timings, "bad_columns"):
+        bad_columns = detect_bad_columns(
+            sci_data_full - prelim_bkg_map, prelim_bkg_rms, interim_mask_bool, config["bad_columns"]
+        )
+    if np.any(bad_columns):
+        print(f"      Masked {np.count_nonzero(bad_columns)} pixels of bad columns.")
+        bad_mask = bad_mask | bad_columns
+        final_mask_int[bad_columns] |= QUALITY_BITS["BAD"]
+        interim_mask_bool |= bad_columns
 
     # --- 2. First-Pass Cosmic Ray Detection ---
     print("  (2/7) Running first-pass Cosmic Ray detection...")
@@ -327,13 +352,21 @@ def process_image(
         header_info["GAIN_SRC"] = "GAINA+GAINB"
     else:
         header_info["GAIN_SRC"] = _first_present_keyword(sci_hdr, variance_cfg["gain_keyword"])
+    variance_flat, variance_gain = flat_data_full, gain if gain_map is None else gain_map
+    # ``rms_map`` never reads the flat, so there is no step to take out of it.
+    flat_in_use = not using_unit_flat and variance_cfg["method"] != "rms_map"
+    amplifiers = amplifier_sections(sci_hdr, sci_shape) if flat_in_use else None
     with _timed(timings, "variance"):
+        if amplifiers is not None:
+            # The gain map goes into the flat, so that one gain is left whatever the variance method.
+            variance_flat = level_amplifiers(flat_data_full * (variance_gain / gain), amplifiers, bad_mask)
+            variance_gain = gain
         inv_variance_map = calculate_inverse_variance(
             variance_cfg,
             sky_map,
-            flat_data_full,
+            variance_flat,
             final_bkg_rms_map,
-            gain if gain_map is None else gain_map,
+            variance_gain,
             read_noise_e,
             sci_data=sci_data_full,
             obj_mask=final_full_mask,
@@ -342,8 +375,7 @@ def process_image(
     print("  (6/7) Detecting streaks...")
     with _timed(timings, "streaks"):
         if streak_cfg["enable"]:
-            sky_det = np.array(sky_map, copy=True)
-            rms_det = np.array(final_bkg_rms_map, copy=True)
+            sky_det, rms_det = sky_map, final_bkg_rms_map
             effective_box = bg_diag.get("box_size")
             if handoff_enabled and effective_box is not None:
                 sky_det, rms_det = _detection_background_views(

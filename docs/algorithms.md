@@ -14,18 +14,38 @@ default and does not zero weight. `BAD`, `SAT`, `CR`, `STREAK`,
 
 ## Bad pixels (`BAD`) and missing data (`NO_DATA`)
 
-**What.** Dead or hot pixels, dead columns, blanked CCDs (`BAD`), and
-non-finite science pixels and prescan/overscan regions outside `DATASEC` (`NO_DATA`). They have no usable
+**What.** Dead or hot pixels, dead columns and dead CCDs (`BAD`), and pixels
+without a measurement (`NO_DATA`): non-finite science pixels, prescan/overscan
+regions outside `DATASEC`, and pixels an archive blanked with 0. They have no usable
 sky response and receive zero weight.
 
-**Method.** On a real flat, a local median filter estimates the illumination.
-Pixels whose ratio to that surface is outside `[local_low_thresh,
-local_high_thresh]` are flagged. Optional column detection marks low-response
+**Method.** On a real flat, the median of a local box estimates the illumination.
+Pixels whose ratio to that median is outside `[local_low_thresh,
+local_high_thresh]` are flagged. Counting how many pixels of the box lie above and
+below the two limits settles this for nearly every pixel; the median itself is
+taken only for the rest. Optional column detection marks low-response
 columns from the derivative of the column median. With no flat, the pipeline
 uses `F = 1` and skips this flat-based `BAD` step. Pixels outside the header's
 `DATASEC` bounding box (when smaller than the HDU array) are flagged as
 `NO_DATA` (`detect_non_illuminated`), as are non-finite science values. Non-finite
 flat pixels remain `BAD`, including entire invalid tiles.
+
+Calibrated archive frames, such as the `p` files of CFHT MegaCam, hold 0 in dead
+columns, dead spots and lost readouts. These pixels are `NO_DATA` too
+(`detect_blanked_pixels`), or they would pull down the sky and the noise around them.
+In a sky-subtracted or very faint frame 0 is an ordinary value, so the rule applies
+only when the median of the other pixels is at least `no_data.zero_sky_sigma` (5)
+times their robust scatter. 0 switches it off.
+
+A column can also hold a wrong level that the archive does not mark. In MegaCam
+exposure 2501491p, over 100 columns, most of them beside a blanked one, hold twice the
+sky for up to 4,600 rows. `detect_bad_columns` compares the median of every column with
+the columns up to 12 pixels away, in blocks of 64 rows. One or two columns that stand
+`bad_columns.sigma` (5) sky RMS or more above or below them over two blocks in a row are
+`BAD`, with or without a flat, when the columns beside them hold less than a tenth of
+that offset. A star arm or a trail along the columns is at least as wide as the seeing,
+so its edges are not that sharp. The image must be divided by its flat, as everywhere
+in the pipeline: a raw frame shows the response of each column. 0 switches it off.
 
 These extra `BAD` sources run in the CLI/MEF path (`process_all_hdus`), not in
 single-array `process_image`:
@@ -39,7 +59,7 @@ single-array `process_image`:
   calibrated per-amplifier or local baseline.
 - `--badpix_mask`: keep-map (`0` = bad, `1` = good).
 
-**Config.** `flat_masking`, `dark_masking`.
+**Config.** `flat_masking`, `dark_masking`, `no_data`, `bad_columns`.
 
 ## Saturation and bleed (`SAT`)
 
@@ -94,6 +114,20 @@ made the threshold more permissive under a pure unit rescaling. The canonical
 8.5 is the historical shipped conservative setting; the scale-control evidence
 establishes dimensional consistency, not that 8.5 is an optimized threshold.
 
+The charge of a hit diffuses into the pixels beside it (0.4 to 0.5 pixel sigma in
+a thick CCD). Two settings follow from that. `objlim` compares the Laplacian of a
+pixel with the fine structure around it, and a high value takes such a hit for a
+star. The shipped 5 is astroscrappy's own default; the PSF gate above does the
+work of keeping stars. `wing_sigma` then adds the
+pixels that touch a hit and stand that many sky RMS above the sky, which the
+Laplacian does not see. A component over `max_component_area` is kept when it is a
+thin track that does not touch the pixels masked before, and half of its pixels pass
+the contrast cut.
+
+Pixels more than 5 sky RMS below the sky, such as those of an unmasked dead column, are filled
+from their neighbours in the copy of the image that this stage works on. Their edge
+would make the good pixels on both sides look like a cosmic ray.
+
 **Config.** `cosmic_ray`.
 
 ## Detected objects (`DETECTED`)
@@ -106,7 +140,9 @@ photometry; it does not zero the weight unless
 scaled by object flux (halo), a small binary dilation, and optional
 axis-aligned diffraction-spike bars on the brightest compact sources.
 Highly elongated detections can be withheld from `DETECTED` and handed to
-the streak stage.
+the streak stage. An object of 1000 pixels or more that covers less than 2.5 times
+`pi a b` of its own moments, such as a bright trail blended with a star, is masked
+by its pixels and not by an ellipse.
 
 **Config.** `sep_objects`.
 
@@ -120,8 +156,52 @@ trail-aligned strip is refined on the full-resolution image:
 
 - Binned Hough-peak search.
 - Elongated contour morphology.
-- Strip profile growth and geometric gates (`mask_params`).
-- Optional sparse RANSAC on residual bright pixels for dashed trails.
+- Strip profile growth and geometric gates (`mask_params`). The fitted line is
+  refined on averages along the trail, so a trail too faint to see in single rows
+  is still followed. The width that `max_support_width` limits is the one at half
+  of the profile's peak; the mask extends to where the profile falls below
+  `profile_sigma_threshold`. The ends come from the last stretch of the trail that
+  holds flux in a window of 33 pixels.
+- Each fitted line is then judged as a whole. It is dropped when more than
+  `max_premasked_fraction` of it was masked by the earlier stages, or when it is
+  brighter than `max_component_sigma`. A line brighter than that is still a trail when
+  its brightness is steady from end to end and it leaves its pixel row or column by
+  more than 12 pixels: a star arm is not steady, and a bad column or a bleed trail
+  follows the grid. A line that does follow it is dropped when it is wider than 12
+  pixels, as a band of bad columns or rows can be.
+- Optional sparse RANSAC on residual bright pixels for dashed trails. A line must
+  hold four times as many of them as a band of its width on either side, because
+  any line through the halo of a bright star holds many.
+
+A line from any of the three is dropped as a diffraction spike when its light
+fades away from a star in the strip whose peak is over 300 times the sky RMS. The
+line's measured part is split in three by the light `sum(L / r²)` that spikes
+of those stars would have there (`L` is a star's light, `r` the distance from it).
+A trail is as bright in the faintest third as in the others. A spike is less than
+half as bright there, and no brighter than ten times what `sum(L / r²)` predicts
+from the brighter thirds. A dashed trail passes when its dashes are equally bright
+in all three. Measured on the figure of
+[issue 80](https://github.com/astroai/weightmask/issues/80), the spikes of two
+saturated stars on CFHT MegaCam fall as `r` to the power -3 between 230 and 470
+pixels from the star, split into arms that leave the pixel rows by 1 to 2.5 degrees.
+
+Some spikes fall more slowly than that close to their star. A line that runs through a
+star (within 12 pixels of its centre) and stays within `sqrt(0.2 L)` pixels of it,
+which is as far as such spikes were seen on MegaCam, is therefore a spike as soon as
+its faintest third has lost a quarter of its brightness, unless all but a fifth of it is
+steady: a trail that passes the star is brighter there. A line that RANSAC finds there
+must be steady, as it may be the edge of a spike, which can be brightest anywhere.
+Several stars on one line cover it together.
+
+A line that covers a part of the frame's chord is scored over its own length when its
+brightness is steady from end to end, and over the whole chord otherwise, because the
+pieces of a spike are short and uneven.
+
+A line that stays within `edge_band` pixels (32) of a side of the lit area, and is
+longer than four times that, is dropped too. The response of a CCD ripples there: on
+one chip of a MegaCam exposure the outermost columns stand 0.6 sky RMS above the sky
+over their whole height. Prescan and overscan, masked as `NO_DATA`, are not part of
+the lit area.
 
 Refits must retain the required along-trail support before a narrower strip can
 replace the current fit. The supplied config groups Hough support across gaps
@@ -179,7 +259,7 @@ That expression is the core plane. Canonical `weightmask.yml` then adds
 `(S g F · rel)²` before flat division, or `(S · rel)²` to the calibrated ADU²
 variance, with `rel` increased where the flat is below its median.
 `rescale_variance` then scales the plane so background SNR has robust standard
-deviation 1. Omit those keys and the in-code fallbacks leave both off. All three
+deviation 1. Set them to `0` and `false` to turn both off. All three
 variance methods estimate background-only variance.
 
 Weight is masked inverse variance. Confidence is that weight divided by its
@@ -187,14 +267,28 @@ configured percentile (default 99th), clipped to `[0, 1]` unless
 `confidence_params.scale_to_100` is true. `normalize_scope: per_exposure` is
 applied once to unclipped weights by the MEF CLI only when the primary map is confidence
 (`output_map_format: confidence`); the canonical YAML writes weight, so that
-rescale is a no-op. Single-array `process_image` does not apply it. The in-code
-fallback is `per_hdu`. Exposure normalization samples at most 20,000 positive
+rescale is a no-op. Single-array `process_image` does not apply it. The other
+scope is `per_hdu`. Exposure normalization samples at most 20,000 positive
 weights per HDU; it approximates the exposure percentile and gives similar
 influence to differently sized HDUs.
 
 Gain and read noise are one scalar per HDU (first present header keyword,
 recorded as `GAIN_SRC`) unless both `GAINA` and `GAINB` exist and a section
 keyword splits the HDU. Then the variance plane uses that gain map.
+
+`g F` is the number of electrons behind one calibrated ADU. Where two amplifiers
+of a CCD meet, the light and the quantum efficiency are the same on both sides,
+so `g F` has no step. A flat in counts does step there, by the ratio of the two
+true gains, and the header's gains cancel that only as far as they are accurate.
+With a flat, the step of `g F` is therefore measured where the amplifiers meet
+and taken out, half from each side. This needs their sections in the header
+(`DETSECA`/`B`, `DATASECA`/`B`, `AMPSECA`/`B`, or CFHT MegaCam's `DSECA`/`B`) and
+a flat that leaves no step in the calibrated sky. It serves the variance only:
+the bad-pixel search uses the flat as given. Only two amplifiers per HDU, A and
+B, are handled. On 155 CCD-nights of MegaCam exposures this leaves 0.2% (median)
+between the noise of the two halves and the prediction. The most, about 1%, is
+left under a dark sky (2,000 e⁻), where a difference between the amplifiers' read
+noises counts, and one read noise is used per HDU.
 
 **Config.** `variance`, `confidence_params`, `output_params`.
 

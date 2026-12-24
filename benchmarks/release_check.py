@@ -20,8 +20,8 @@ Checks, in order:
 Exit 0 means releasable. Exit 1 prints what failed and stops.
 
 Usage:
-    pixi run release-check -- --version 0.2.1
-    pixi run release-check -- --version 0.2.1 --skip-build   # checks 1-4 only
+    pixi run release-check -- --version X.Y.Z
+    pixi run release-check -- --version X.Y.Z --skip-build   # checks 1-4 only
 """
 
 from __future__ import annotations

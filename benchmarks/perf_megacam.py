@@ -78,6 +78,7 @@ STAGE_KEYS = [
     "saturation",
     "background_prelim",
     "bleed",
+    "bad_columns",
     "cosmics",
     "bgobj_loop",
     "background_final",

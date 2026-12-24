@@ -4,7 +4,17 @@ from scipy.stats import iqr, linregress
 
 from .bad import parse_section
 from .config import section_config
-from .utils import rms_valid_mask
+from .utils import nan_reduce, rms_valid_mask
+
+# Cards that give each amplifier's pixels, with A or B appended.
+_SECTION_CARDS = ("DETSEC", "DATASEC", "AMPSEC")
+# CFHT MegaCam's name for DATASEC. It tells where the amplifiers meet, but makes no gain map: the two gains in
+# those headers do not match the step of the flats, and predict the noise worse than a single gain.
+_MEGACAM_CARD = "DSEC"
+# Pixels left out on each side of the line where two amplifiers meet, and the width of the strips compared beyond.
+_SEAM_GAP, _SEAM_WIDTH = 6, 12
+# Two amplifiers of one CCD differ by a few percent; beyond this factor one of them is dead or the flat is not a flat.
+_MAX_STEP = 2.0
 
 
 def _calculate_empirical_noise_params(sci_data, obj_mask, patch_size, robust_sigma_clip):
@@ -132,50 +142,59 @@ def _calculate_empirical_noise_params(sci_data, obj_mask, patch_size, robust_sig
         return None, None
 
 
-def amplifier_gain_map(header, shape, fallback):
-    """Per-pixel gain when both amplifiers and their sections are in the header.
-
-    Returns ``None`` unless ``GAINA`` and ``GAINB`` are both present and a
-    section pair (``DETSEC*``, ``DATASEC*``, or ``AMPSEC*``) splits the HDU.
-    Otherwise the caller keeps the single first-present gain keyword.
-    """
-    if header is None or shape is None or len(shape) != 2:
-        return None
+def _card_reader(header):
+    """A function that gives a card's value, or None without the card or a usable header."""
     get = getattr(header, "get", None)
-    if not callable(get):
-        return None
 
-    def _value(key):
+    def read(key):
         try:
             return get(key, None)
         except Exception:
             return None
 
-    try:
-        gain_a = float(_value("GAINA"))
-        gain_b = float(_value("GAINB"))
-    except (TypeError, ValueError):
-        return None
-    if not np.isfinite(gain_a) or not np.isfinite(gain_b) or gain_a <= 0 or gain_b <= 0:
-        return None
+    return read
 
+
+def amplifier_sections(header, shape, cards=(*_SECTION_CARDS, _MEGACAM_CARD)):
+    """The pixels of the HDU's two amplifiers, each as ``(row0, row1, col0, col1)``, or None.
+
+    Taken from the first pair of ``cards`` that lies inside the image and is
+    disjoint: DETSEC can use mosaic coordinates, the local cards do not.
+    """
+    if shape is None or len(shape) != 2:
+        return None
+    read = _card_reader(header)
     h, w = shape
-    sec_a = sec_b = None
-    for prefix in ("DETSEC", "DATASEC", "AMPSEC"):
-        sec_a = parse_section(_value(prefix + "A"))
-        sec_b = parse_section(_value(prefix + "B"))
+    for card in cards:
+        sec_a, sec_b = parse_section(read(card + "A")), parse_section(read(card + "B"))
         if sec_a is None or sec_b is None:
             continue
-        # DETSEC can use mosaic coordinates. Only an in-image, disjoint pair
-        # identifies these HDU pixels; otherwise try the local section cards.
         in_image = all(0 <= r0 < r1 <= h and 0 <= c0 < c1 <= w for r0, r1, c0, c1 in (sec_a, sec_b))
         overlap = max(sec_a[0], sec_b[0]) < min(sec_a[1], sec_b[1]) and max(sec_a[2], sec_b[2]) < min(
             sec_a[3], sec_b[3]
         )
         if in_image and not overlap:
-            break
-        sec_a = sec_b = None
-    if sec_a is None or sec_b is None:
+            return sec_a, sec_b
+    return None
+
+
+def amplifier_gain_map(header, shape, fallback):
+    """Per-pixel gain when both amplifiers and their sections are in the header.
+
+    Returns ``None`` unless ``GAINA`` and ``GAINB`` are both present and
+    ``_SECTION_CARDS`` give their pixels. Otherwise the caller keeps the single
+    first-present gain keyword.
+    """
+    sections = amplifier_sections(header, shape, _SECTION_CARDS)
+    if sections is None:
+        return None
+    read = _card_reader(header)
+    try:
+        gain_a = float(read("GAINA"))
+        gain_b = float(read("GAINB"))
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(gain_a) or not np.isfinite(gain_b) or gain_a <= 0 or gain_b <= 0:
         return None
     try:
         base = float(fallback)
@@ -184,13 +203,46 @@ def amplifier_gain_map(header, shape, fallback):
     if not np.isfinite(base) or base <= 0:
         base = gain_a
     gain = np.full(shape, base, dtype=np.float32)
-    for section, value in ((sec_a, gain_a), (sec_b, gain_b)):
-        r0, r1, c0, c1 = section
-        r0, r1 = max(int(r0), 0), min(int(r1), h)
-        c0, c1 = max(int(c0), 0), min(int(c1), w)
-        if r1 > r0 and c1 > c0:
-            gain[r0:r1, c0:c1] = value
+    for (r0, r1, c0, c1), value in zip(sections, (gain_a, gain_b)):
+        gain[r0:r1, c0:c1] = value
     return gain
+
+
+def level_amplifiers(sensitivity, sections, bad_mask=None):
+    """``gain * flat`` with its two amplifiers scaled so that it has no step where they meet.
+
+    ``gain * flat`` is the number of electrons behind one calibrated ADU. The light
+    and the quantum efficiency are the same on both sides of the line where the
+    amplifiers meet, so that number is too. A flat in counts steps there by the ratio
+    of the true gains, which the header gives roughly or not at all, so the step is
+    measured: a strip on each side, their ratio in each row (or column), the median
+    of those. Each amplifier takes half of it, which keeps their mean level.
+    ``bad_mask`` marks the flat's bad pixels, to leave out.
+    """
+    leveled = np.array(sensitivity, copy=True)
+    view, bad = leveled, np.zeros(leveled.shape, dtype=bool) if bad_mask is None else bad_mask
+    if max(s[0] for s in sections) >= min(s[1] for s in sections):  # one above the other
+        view, bad = view.T, bad.T
+        sections = [(c0, c1, r0, r1) for r0, r1, c0, c1 in sections]
+    left, right = sorted(sections, key=lambda s: s[2])
+    rows = slice(max(left[0], right[0]), min(left[1], right[1]))
+
+    def strip(c0, c1):
+        columns = slice(max(c0, left[2]), max(min(c1, right[3]), left[2]))
+        values = view[rows, columns]
+        usable = np.isfinite(values) & (values > 0) & ~bad[rows, columns]
+        return nan_reduce(np.nanmedian, np.where(usable, values, np.nan), axis=1)
+
+    before = strip(left[3] - _SEAM_GAP - _SEAM_WIDTH, left[3] - _SEAM_GAP)
+    after = strip(right[2] + _SEAM_GAP, right[2] + _SEAM_GAP + _SEAM_WIDTH)
+    step = nan_reduce(np.nanmedian, (before / after)[:, None], axis=0)[0]
+    if not 1 / _MAX_STEP < step < _MAX_STEP:  # also NaN, without a usable pixel
+        print(f"    WARNING: a step of {step:.3g} between the two amplifiers is not a ratio of gains; left in.")
+        return leveled
+    print(f"    Took the step of gain x flat between the two amplifiers out: {100 * (step - 1):+.2f}%.")
+    for (r0, r1, c0, c1), scale in ((left, step**-0.5), (right, step**0.5)):
+        view[r0:r1, c0:c1] *= scale
+    return leveled
 
 
 def _mask_unmeasured_rms(inv_var, bkg_rms_map):

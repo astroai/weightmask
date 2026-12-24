@@ -43,7 +43,7 @@ def parse_arguments(argv=None) -> argparse.Namespace:
         prog="weightmask",
         description=(
             "Build weight, mask, inverse-variance, and sky maps for astronomical "
-            "FITS/MEF images. A YAML config is required."
+            "FITS/MEF images. The bundled configuration is used unless --config overrides it."
         ),
         epilog=(
             "Examples:\n"

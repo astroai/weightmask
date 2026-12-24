@@ -28,7 +28,7 @@ example-complex = "python -m examples.complex_simulation_example"
 science-gate = "python benchmarks/science_gate.py"
 
 [dependencies]
-python = "3.13.*"
+python = "3.14.*"
 numpy = "*"
 astropy = "*"
 scikit-image = "*"
@@ -38,6 +38,7 @@ fitsio = "*"
 scipy = "*"
 astroscrappy = "*"
 astroquery = "*"
+matplotlib-base = "*"          # trail cutouts in benchmarks/canfar
 ruff = "*"
 pytest = "*"
 pre-commit = "*"

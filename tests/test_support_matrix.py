@@ -33,7 +33,8 @@ def test_project_metadata_declares_tested_python_and_linux_support():
     assert project["requires-python"] == ">=3.10"
     classifiers = project["classifiers"]
     assert all(
-        f"Programming Language :: Python :: {version}" in classifiers for version in ("3.10", "3.11", "3.12", "3.13")
+        f"Programming Language :: Python :: {version}" in classifiers
+        for version in ("3.10", "3.11", "3.12", "3.13", "3.14")
     )
     assert "Operating System :: POSIX :: Linux" in classifiers
     assert "Operating System :: OS Independent" not in classifiers
@@ -93,7 +94,7 @@ def test_package_smoke_job_runs_on_linux():
 
 def test_package_smoke_job_has_python_matrix():
     matrix = CI["jobs"]["package-smoke"]["strategy"]["matrix"]["python-version"]
-    assert matrix == ["3.10", "3.11", "3.12", "3.13"]
+    assert matrix == ["3.10", "3.11", "3.12", "3.13", "3.14"]
 
 
 def test_package_smoke_job_setup_uses_matrix_python():
@@ -107,6 +108,14 @@ def test_package_smoke_job_installs_and_checks_package():
     commands = [step.get("run", "") for step in steps]
     assert any(command == "python -m pip install ." for command in commands)
     assert any(command == "python -m pip check" for command in commands)
+
+
+def test_every_supported_python_runs_the_package_tests():
+    commands = [step.get("run", "") for step in CI["jobs"]["package-smoke"]["steps"]]
+    tests = next(command for command in commands if command.startswith("python -m pytest"))
+    left_out = re.findall(r"--ignore=(\S+)", tests)
+    assert re.sub(r"\s*--ignore=\S+", "", tests) == "python -m pytest -q"
+    assert all((REPO / name).is_file() for name in left_out)
 
 
 def test_ci_runs_real_torchfits_metadata_round_trip():

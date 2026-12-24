@@ -246,9 +246,10 @@ class TestObjects(unittest.TestCase):
         self.assertEqual(raised.exception.stage, "objects.seed")
 
     def test_sep_main_failure_is_not_an_empty_detection(self):
-        no_objects = np.empty(0, dtype=[(f, "f8") for f in ("x", "y", "a", "b", "theta", "flux")])
+        no_objects = np.empty(0, dtype=[(f, "f8") for f in ("x", "y", "a", "b", "theta", "flux", "npix")])
+        nothing = no_objects, np.zeros(self.data_sub.shape, dtype=np.int32)
 
-        with patch("weightmask.objects._run_sep_extract", side_effect=[no_objects, OSError("main failure")]):
+        with patch("weightmask.objects._run_sep_extract", side_effect=[nothing, OSError("main failure")]):
             with self.assertRaisesRegex(StageFailure, "objects.main") as raised:
                 detect_objects(self.data_sub, self.bkg_rms_map, self.existing_mask, {})
 
@@ -257,12 +258,13 @@ class TestObjects(unittest.TestCase):
 
     def test_object_postprocessing_failure_is_not_an_empty_detection(self):
         objects = np.array(
-            [(50.0, 50.0, 2.0, 2.0, 0.0, 100.0)],
-            dtype=[("x", "f8"), ("y", "f8"), ("a", "f8"), ("b", "f8"), ("theta", "f8"), ("flux", "f8")],
+            [(50.0, 50.0, 2.0, 2.0, 0.0, 100.0, 50)],
+            dtype=[(f, "f8") for f in ("x", "y", "a", "b", "theta", "flux")] + [("npix", "i8")],
         )
+        segmap = np.zeros(self.data_sub.shape, dtype=np.int32)
 
         with (
-            patch("weightmask.objects._run_sep_extract", return_value=objects),
+            patch("weightmask.objects._run_sep_extract", return_value=(objects, segmap)),
             patch("weightmask.objects._apply_vectorized_ellipse_mask", side_effect=ValueError("ellipse failure")),
         ):
             with self.assertRaisesRegex(StageFailure, "objects.postprocess") as raised:

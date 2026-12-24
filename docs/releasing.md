@@ -9,7 +9,7 @@ happens before a tag exists, not after.
 ```bash
 pixi run lint
 pixi run test
-pixi run release-check -- --version 0.2.1
+pixi run release-check -- --version X.Y.Z
 ```
 
 The science gate emits `test_outputs/harness/release-evidence.json`. The small
@@ -19,14 +19,14 @@ real-trail recall. `release-check` validates those identities against the
 candidate before it builds:
 
 ```bash
-pixi run science-gate -- --version 0.2.1 --manifest test_outputs/harness/release-evidence.json
-pixi run release-check -- --version 0.2.1 \
+pixi run science-gate -- --version X.Y.Z --manifest test_outputs/harness/release-evidence.json
+pixi run release-check -- --version X.Y.Z \
   --evidence test_outputs/harness/release-evidence.json
 ```
 
 The current WM-22 fixture contains no independently confirmed positive trail,
-so its recall is `n/a`. Version 0.2.1 does not claim validated real-trail
-recall. A passed manifest records that limit as
+so its recall is `n/a`, and no release claims validated real-trail
+recall yet. A passed manifest records that limit as
 `scope_exclusions: ["real_trail_recall"]`. A dry run may still build, but a
 skipped, failed, stale, or mismatched report is explicitly **UNQUALIFIED**.
 A non-dry-run validation adds `--require-qualified` and refuses to continue
@@ -34,10 +34,49 @@ for missing, skipped, failed, stale, or mismatched evidence, or for
 `real_trail_recall: n/a` without that exclusion. The changelog section must
 state the exclusion. This refusal happens before the tag step.
 
-For 0.2.1, also qualify the complete MegaCam fixture with `pixi run science-gate`
-and require a passed report before publication. Missing data produces a skip,
+Before publication, qualify the complete MegaCam fixture with `pixi run science-gate`
+and require a passed report. Missing data produces a skip,
 which is not qualification. This data-backed gate remains an explicit local
 check; ordinary CI does not download or run the campaign.
+
+## Real exposures
+
+Simulations and the gate missed faults that whole exposures showed at once. Before a
+release that changes a mask, the sky or the variance, run it and the previous release
+on these public CFHT MegaCam exposures, all CCDs. The archive serves them without a
+login at
+`https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/raven/files/cadc:CFHT/<id>.fits.fz`.
+
+| exposure | what it tests |
+|---|---|
+| `3015877p` | a real satellite trail over eight CCDs that ends inside ccd09 |
+| `831147p` | a wide real trail over nine CCDs, ccd03 to ccd11, 7 pixels FWHM and 2 sky RMS |
+| `931329p` | a very bright real trail over ccd00 to ccd04, and the bright stars of the Orion nebula |
+| `3015869p` | a real trail fainter than the noise of a pixel on ccd06, ccd14, ccd23, ccd31 and ccd32 |
+| `3092612p` | two real trails in the u band, one of them at the limit of 1 sky RMS |
+| `2514827p`, `2780860p` | bright stars whose diffraction spikes are not trails (#80) |
+| `2813842p` | the reflection ghost of a very bright star in the z band |
+| `1851960p` | bad tracking: every star is a dash, which is not a trail |
+| `2501491p` | over 100 bad columns at twice the sky, in the z band |
+| `2079618p` | no trail on any CCD; ccd22 is brighter along its sides |
+| `1651279p` | the dense star cluster NGC 6791 |
+
+For each CCD, check that
+
+- `(image - sky) * sqrt(inverse variance)` has a scatter of 1 within a few percent and
+  a median near 0 over the pixels without a flag;
+- no good pixel has `INVALID_VARIANCE`, and every pixel the archive blanked with 0 has
+  `NO_DATA` or `BAD`;
+- `STREAK` covers a trail that can be seen, and nothing else. Look at the pictures. For
+  0.4.0 it was wrong on 14,428 pixels: 2,768 of `2813842p`, 1,723 of `1851960p`, 755 of
+  `2780860p` and 9,182 of `3092612p`, at the edge of a halo.
+
+Add a few exposures picked at random that nobody has looked at yet. While 0.4.0 was
+prepared, the first two batches of new exposures both showed new faults.
+
+Run one exposure with its flat and mask as well. The headers of the `p` files name them
+in `IMRED_FF` and `IMRED_MK`, and the same address serves most of them. The mask is a
+keep-map for `--badpix_mask`.
 
 ## Science-gate floors
 
@@ -78,7 +117,7 @@ The release workflow runs the same `release-check` script. It refuses to proceed
 | `CHANGELOG.md` has a `## <version>` section, with content | a release with no notes |
 | Clean working tree | tagging something other than what was reviewed |
 | `python -m build` succeeds, `twine check` passes | broken packaging metadata |
-| Root and packaged YAML copies match; wheel and sdist each contain the canonical resource | a release whose configuration differs by artifact |
+| Wheel and sdist each contain the packaged `weightmask.yml`, byte for byte | a release whose configuration differs by artifact |
 | Wheel contains `_version.py`; wheel and sdist each install in separate environments, import outside the source tree, and report the right version | a broken artifact hidden by the source tree or the other artifact |
 | Evidence manifest is current, passed, and identity-matched. Real-trail recall is numeric, or `n/a` with `scope_exclusions: ["real_trail_recall"]` and the same statement in the changelog | publishing a dry run, skipped report, stale report, or an unexplained WM-22 `n/a` recall |
 
@@ -201,11 +240,11 @@ the dry run stays **UNQUALIFIED**. It creates no tag or PyPI release.
 Publishing needs evidence from a local science gate on the same commit:
 
 ```bash
-pixi run science-gate -- --version 0.2.1 --manifest test_outputs/harness/release-evidence.json
-pixi run release-check -- --version 0.2.1 \
+pixi run science-gate -- --version X.Y.Z --manifest test_outputs/harness/release-evidence.json
+pixi run release-check -- --version X.Y.Z \
   --evidence test_outputs/harness/release-evidence.json --require-qualified --skip-build
 gh workflow run release.yml -R astroai/weightmask \
-  -f version=0.2.1 -f dry_run=false \
+  -f version=X.Y.Z -f dry_run=false \
   -f evidence_b64="$(base64 < test_outputs/harness/release-evidence.json | tr -d '\n')"
 ```
 

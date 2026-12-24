@@ -22,7 +22,9 @@ copy_default_config("weightmask.yml")
 
 Each HDU uses one gain and one read-noise value (first present header keyword
 in the configured lists) unless both `GAINA` and `GAINB` exist and a section
-keyword splits the HDU. Then the variance plane uses that gain map.
+keyword splits the HDU. Then the variance plane uses that gain map. With a flat,
+the step of gain × flat between the two amplifiers is measured and taken out of
+the variance (see [algorithms.md](algorithms.md#inverse-variance-weight-and-confidence)).
 
 ## Command
 
@@ -49,8 +51,8 @@ than ignoring it. A flat or dark MEF shorter than the science MEF is an error
 (a unit flat would silently produce unflat-fielded weights) or, for the dark, a
 warning, since only hot-pixel rejection is lost. If the bad-mask cache
 directory is not writable -- a read-only VOSpace flat, typically -- the run
-still succeeds but says so, because the ~20 s/HDU median filter is then
-recomputed every time.
+still succeeds but says so, because the bad-pixel mask of the flat is then
+computed again every time.
 
 ### Persistence priors
 
@@ -74,8 +76,12 @@ weightmask science.fits --config weightmask.yml \
 OR'd into `BAD`. `--dark_image` ORs hot pixels into `BAD`, using
 `dark_masking.hot_sigma` (default 8). Both, and the MEF
 `dead_ccd_*` veto, are CLI/MEF orchestration: single-array `process_image`
-does not take a dark or keep-map. Without a flat, `F = 1` and flat-based `BAD`
-detection is skipped.
+takes ready-made bad-pixel masks instead (see [api.md](api.md#weightmaskprocess)).
+Without a flat, `F = 1` and flat-based `BAD` detection is skipped. Dead pixels then
+keep their weight unless `--badpix_mask` marks them or the frame holds 0 there: zeros
+under a bright sky are `NO_DATA` (`no_data.zero_sky_sigma`, default 5). A stretch of one
+or two columns that stands sharply above or below the sky is `BAD` with or without a flat
+(`bad_columns.sigma`, default 5 sky RMS).
 
 `dark_masking.hot_sigma` selects positive dark outliers above the HDU median
 in robust-sigma units (default 8). Zero and negative dark values are valid;
@@ -142,8 +148,9 @@ name (`MAP_HDU1`).
 
 ### Flat bad-pixel mask cache
 
-One flat HDU's bad-pixel mask costs about 20 s on a 9.8 Mpix CCD and depends only
-on that flat HDU and the `flat_masking` settings. It is therefore computed once
+One flat HDU's bad-pixel mask depends only on that flat HDU and the
+`flat_masking` settings. It is therefore computed once (under a second on a
+9.8 Mpix CCD; about 20 s before 0.4.0)
 and reused by every exposure processed through the same flat:
 
 ```yaml
@@ -174,22 +181,45 @@ streak_masking:
     enable: true
   mask_params:
     max_premasked_fraction: 0.25          # drop a component the pipeline already flagged
-    max_component_sigma: 20.0             # drop a component far brighter than a trail; null disables
+    max_component_sigma: 50.0             # drop a component far brighter than a trail; null disables
   enable_sparse_ransac: true
   sparse_ransac_params:
     min_length: 128                       # reject shorter residual detector structure
 ```
 
-`profile_accept` keeps only components that concentrate about a fitted line
-narrower than `mask_params.max_support_width`. `max_premasked_fraction` drops a
-streak component lying mostly inside the mask the earlier stages already
+`mask_params.max_support_width` rejects a trail that is wider than this at half
+of its peak brightness, counting the padding on both sides. Satellites are out of
+focus for a large telescope: on CFHT (3.6 m) one at 500 km is 8 pixels wide before the
+seeing. A larger telescope, or smaller pixels, may need a higher limit. For a line that
+follows a pixel row or column the limit is never above 12, because the wider ones are
+bands of the detector. The mask itself
+follows the trail out to `profile_sigma_threshold`, so a bright trail gets a mask
+wider than this limit. `profile_accept` keeps only the part of a RANSAC trail
+that follows its fitted line; the other two extractors draw their mask from the
+fitted line already.
+
+A line that is bright beside a saturated star and faint away from it is one of
+the star's diffraction spikes and is not masked. The price is a trail that runs
+within a few degrees along a spike and through its star: unless it is bright
+compared with the spike it is lost (in simulations, at 8 sigma but not at 20).
+
+`mask_params.edge_band` drops a long line that stays within 32 pixels of a side of the
+chip, where the response of the CCD ripples. A trail that leaves the frame crosses that
+band and is kept.
+
+`max_premasked_fraction` drops a
+line lying mostly inside the mask the earlier stages already
 produced, because that is not a new finding: on real MegaCam amps a saturated
 star's bleed measures 0.45 and an unconfirmed linear feature 0.02.
+
 ### The brightness veto is optional, and uncalibrated
 
-`max_component_sigma` drops a component whose 90th percentile exceeds the given
+`max_component_sigma` drops a line whose 90th percentile exceeds the given
 number of background RMS, using pixels outside the existing mask. A known star
-crossed by an accepted fitted trail does not supply that brightness statistic.
+crossed by an accepted fitted trail does not supply that brightness statistic. A line
+that is steady from end to end and runs across the pixel grid (it leaves its row or
+column by more than 12 pixels) is kept at any brightness: no artefact below does both,
+and a real satellite trail reaches 90 (931329p).
 **Set it to `null` to disable it.** Historical measured p90 on MegaCam, in sigma:
 
 | feature | p90 |
@@ -199,10 +229,12 @@ crossed by an accepted fitted trail does not supply that brightness statistic.
 | bright star arm | 155 |
 | hot column group | ~2000 |
 
-The threshold is a **6x margin above a sample of two trails**. That is a
-deliberate provisional setting, not a measured constant: a bright satellite
-constellation would be deleted by this rule and nothing in the local corpus
-would ever reveal it. Raise it, or null it, if that trade is the wrong way round.
+The threshold of 50 lies below every artefact in this table. It is a provisional
+setting, not a measured constant: a brighter trail that is uneven, or runs along a
+row or column, is deleted by this rule. Until 0.4.0 it was 20 for every line.
+RANSAC trails keep the limit of 20 (`sparse_ransac_params.max_component_sigma`):
+a bright trail is found before that stage, and what is left for it in a row of
+bright pixels is a row of sources.
 
 The following measurements are historical 0.2.0 results, before the 0.2.1
 object-mask fixes (veto on -> off, pixels masked):
@@ -267,8 +299,8 @@ field, and bit-identical sidereal masks with the veto on and off.
 The window those two conditions draw is measured rather than asserted.
 `benchmarks/star_trail_veto_window.py` (`pixi run streak-veto-window`) sweeps
 both classes at the family's own angle on one frame: on a 55 px field, whose
-family measures 47 px, the veto's decision flips at 189 px -- 3.985x the measured
-family length, which is `length_factor` to within 0.4%, so the config sets
+family measures 47 px, the veto's decision flips at 189 px -- 3.998x the measured
+family length, which is `length_factor` to within 0.1%, so the config sets
 exactly the boundary it claims to. A trail's length comes from its own angular
 rate, so a satellite flying parallel to the field's motion inside 3.4 star-trail
 lengths is a false negative by design rather than by accident. A chain whose
@@ -377,12 +409,9 @@ not reproduce the calibrated sky and upstream exclusions used by
 `process_image`. Production-input evidence comes from the capture helper in
 `benchmarks/production_inputs.py`; these two forms of evidence are distinct.
 
-For a direct `weightmask.streaks.detect_streaks` call, setting `debug: true` in
-the detector config puts the per-stage evidence (candidates, accepted lines with
-angle/rho/confidence, which passes ran) into that config's `['_last_run']`.
-`process_image` copies the `streak_masking` config, so it does not expose those
-diagnostics to the caller. Its returned `header_info['timings']` reports stage
-durations.
+The `header_info` that `process_image` returns holds the evidence of each streak
+stage in `header_info["streaks"]` (candidates, accepted lines with angle, rho and
+confidence, which passes ran) and the stage durations in `header_info["timings"]`.
 
 ### Quality bits
 
@@ -425,9 +454,9 @@ ivar = g² F² / (S g F + RN²)
 ```
 
 Flat-fielded Poisson weight. Exact Poisson plus read noise at `F = 1`.
-Canonical `weightmask.yml` then adds
-`flat_rel_noise: 0.003` and `rescale_variance: true`. Omit those
-keys and you get the bare formula.
+The packaged configuration then adds
+`flat_rel_noise: 0.003` and `rescale_variance: true`. For the bare formula, set
+them to `0` and `false`; a key that a configuration omits keeps its packaged value.
 
 ### Python
 
@@ -448,6 +477,6 @@ flat = fits.getdata("flat.fits", ext=1)
 mask, ivar, weight, confidence, sky, header_info = process_image(sci, hdr, flat, config)
 ```
 
-That call is one array. Dark frames, keep-maps, and dead-CCD veto live on the
-CLI/MEF path. Exposure-global confidence rescale also does, and only when the
+That call is one array. Dark frames, keep-map files, and the dead-CCD veto live on
+the CLI/MEF path. Exposure-global confidence rescale also does, and only when the
 primary map is confidence.

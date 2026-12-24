@@ -1,6 +1,6 @@
 import numpy as np
 from astroscrappy import detect_cosmics
-from scipy.ndimage import convolve
+from scipy.ndimage import binary_dilation, binary_erosion, convolve, uniform_filter
 from skimage.measure import label, regionprops
 from skimage.morphology import dilation, disk
 
@@ -15,6 +15,33 @@ def _get_psf_peakiness(fwhm):
     x, y = np.mgrid[-1:2, -1:2]
     kernel = np.exp(-(x**2 + y**2) / (2 * sigma**2))
     return (kernel / kernel.sum())[1, 1]
+
+
+# How far below the sky, in units of its RMS, a pixel is dead rather than noisy.
+_HOLE_SIGMA = 5.0
+
+
+def _fill_holes(sci_data, sky_map, bkg_rms_map):
+    """``sci_data`` with the mean of the nearest good pixels where it is not finite or far below the sky.
+
+    L.A.Cosmic does not leave masked pixels out of its Laplacian. A dead column is
+    an edge to it, and the good pixels on both sides pass for one long cosmic ray.
+    """
+    if sky_map is None or bkg_rms_map is None:
+        return sci_data
+    rms = np.where(rms_valid_mask(bkg_rms_map), bkg_rms_map, np.inf)
+    good = np.isfinite(sci_data) & (sci_data >= sky_map - _HOLE_SIGMA * rms)
+    if np.all(good):
+        return sci_data
+    values = np.where(good, sci_data, 0.0).astype(np.float32)
+    filled = np.where(good, sci_data, sky_map).astype(np.float32)
+    left = ~good
+    for size in (3, 5):
+        weight = uniform_filter(good.astype(np.float32), size)
+        near = left & (weight > 0.5 / size**2)
+        filled[near] = uniform_filter(values, size)[near] / weight[near]
+        left &= ~near
+    return filled
 
 
 def _adjust_dynamic_objlim(enabled, existing_mask, objlim):
@@ -88,10 +115,20 @@ def _axis_lengths(region):
     return float(region.axis_major_length), float(region.axis_minor_length)
 
 
+_TOUCHING = np.ones((3, 3), dtype=bool)
+
+
 def _filter_components(
-    crmask, sci_data, bkg_rms_map, sky_map, *, max_area, min_contrast, min_area=1, min_elongation=0.0
+    crmask, sci_data, bkg_rms_map, sky_map, *, max_area, min_contrast, min_area=1, min_elongation=0.0, tracks_off=None
 ):
-    """Keep connected components within the area range, elongation and peak-SNR gates."""
+    """Keep connected components within the area range, elongation and peak-SNR gates.
+
+    ``max_area`` is there for star cores and bleed edges. A grazing particle
+    leaves a track of any length, so with ``tracks_off`` (the upstream mask) a
+    larger component is kept when it is a thin line, with no solid 3x3 block, that
+    comes no closer than 3 pixels to that mask, and its median pixel, not only its
+    peak, passes the gate.
+    """
     labeled = label(np.ascontiguousarray(crmask, dtype=np.uint8), connectivity=2)
     filtered = np.zeros(crmask.shape, dtype=bool)
     if labeled.max() == 0:
@@ -104,18 +141,43 @@ def _filter_components(
         finite = sci_data[np.isfinite(sci_data)]
         sky_map = np.median(finite) if finite.size else 0.0
     contrast = sci_data - sky_map
+    near_upstream = None if tracks_off is None else binary_dilation(tracks_off, _TOUCHING, iterations=2)
     for region in regionprops(labeled):
-        if not (min_area <= region.area <= max_area):
+        if region.area < min_area:
+            continue
+        if region.area > max_area and (
+            near_upstream is None
+            or np.any(binary_erosion(region.image, _TOUCHING))
+            or np.any(near_upstream[region.coords[:, 0], region.coords[:, 1]])
+        ):
             continue
         if min_elongation > 0:
             major_length, minor_length = _axis_lengths(region)
             if major_length / max(minor_length, 1e-9) < min_elongation:
                 continue
         rows, cols = region.coords[:, 0], region.coords[:, 1]
-        snr = np.nanmax(contrast[rows, cols] / np.maximum(safe_rms[rows, cols], 1e-6))
+        snr = contrast[rows, cols] / np.maximum(safe_rms[rows, cols], 1e-6)
+        snr = np.nanmax(snr) if region.area <= max_area else np.nanmedian(snr)
         if np.isfinite(snr) and snr >= min_contrast:
             filtered[rows, cols] = True
     return filtered
+
+
+def _grow_into_wings(crmask, sci_data, sky_map, bkg_rms_map, wing_sigma):
+    """Add the pixels touching a cosmic ray that stand ``wing_sigma`` above the sky.
+
+    The charge that diffuses out of a hit has no sharp edge, so neither the
+    Laplacian nor the PSF gate calls it a cosmic ray, and it can carry a fifth
+    of the hit. Pixels without a measured RMS are left alone.
+    """
+    if not wing_sigma or sky_map is None or bkg_rms_map is None or not np.any(crmask):
+        return crmask
+    wings = binary_dilation(crmask, _TOUCHING) & ~crmask & rms_valid_mask(bkg_rms_map)
+    rows, cols = np.nonzero(wings)
+    excess = np.asarray(sci_data)[rows, cols] - np.asarray(sky_map)[rows, cols]
+    wings[rows, cols] = excess >= wing_sigma * np.asarray(bkg_rms_map)[rows, cols]
+    print(f"    Added {np.count_nonzero(wings)} cosmic-ray wing pixels above {wing_sigma:.1f} sigma.")
+    return crmask | wings
 
 
 def _filter_faint_components(crmask, sci_data, bkg_rms_map, faint_cfg, sky_map=None):
@@ -180,7 +242,7 @@ def detect_cosmic_rays(
     Args:
         sci_data (ndarray): Science image data array
         existing_mask (ndarray): Boolean mask of already masked pixels
-        saturation_level (float): Saturation level for the detector
+        saturation_level (float): Saturation level for the detector, in ADU
         gain (float): Gain value in e-/ADU
         read_noise (float): Read noise in electrons
         config (dict): ``cosmic_ray`` section overrides (merged over the packaged defaults)
@@ -193,6 +255,7 @@ def detect_cosmic_rays(
     """
     cfg = section_config("cosmic_ray", config)
     faint_cfg = cfg["faint_cr"]
+    sci_data = _fill_holes(sci_data, sky_map, bkg_rms_map)
     sigclip = cfg["sigclip"]
     objlim = _adjust_dynamic_objlim(cfg["dynamic_objlim"], existing_mask, cfg["objlim"])
     primary_niter = cfg["niter"]
@@ -211,7 +274,7 @@ def detect_cosmic_rays(
         crmask, _ = detect_cosmics(
             sci_data,
             inmask=inmask,
-            satlevel=saturation_level,
+            satlevel=saturation_level * gain,  # astroscrappy compares it with electrons
             gain=gain,
             readnoise=read_noise,
             sigclip=sigclip,
@@ -247,6 +310,7 @@ def detect_cosmic_rays(
                     sky_map,
                     max_area=cfg["max_component_area"],
                     min_contrast=cfg["min_component_contrast_sigma"],
+                    tracks_off=existing_mask,
                 )
             if cfg["dilate_cr"]:
                 print("    Applying morphological dilation to cosmic ray mask...")
@@ -284,6 +348,7 @@ def detect_cosmic_rays(
             print(f"    Faint-CR pass kept {n_faint} pixels.")
         crmask = crmask | faint_kept
 
+    crmask = _grow_into_wings(crmask, sci_data, sky_map, bkg_rms_map, cfg["wing_sigma"])
     cr_add_mask = crmask & ~existing_mask
     num_new_pixels = np.count_nonzero(cr_add_mask)
     if num_new_pixels > 0:

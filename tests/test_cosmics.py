@@ -82,6 +82,99 @@ class TestCosmics(unittest.TestCase):
         self.assertEqual(mask.dtype, bool)
         self.assertTrue(mask[50, 50])
 
+    def _noise_frame(self, seed=3, size=128):
+        rng = np.random.default_rng(seed)
+        sky = np.full((size, size), 1000.0, dtype=np.float32)
+        rms = np.full_like(sky, 25.0)
+        return sky + rng.normal(0.0, 25.0, sky.shape).astype(np.float32), sky, rms
+
+    def _detect(self, frame, sky, rms, existing=None, config=None):
+        existing = np.zeros(frame.shape, dtype=bool) if existing is None else existing
+        return detect_cosmic_rays(frame, existing, 60000.0, 1.6, 5.0, config or {}, bkg_rms_map=rms, sky_map=sky)
+
+    def test_the_diffused_charge_around_a_hit_is_flagged_with_it(self):
+        frame, sky, rms = self._noise_frame()
+        hit = np.array([[60, 250, 60], [250, 2000, 250], [60, 250, 60]], dtype=np.float32) + 75.0
+        frame[60:63, 40:43] = sky[60:63, 40:43] + hit
+
+        mask = self._detect(frame, sky, rms)
+
+        self.assertTrue(mask[60:63, 40:43].all())
+        self.assertLessEqual(np.count_nonzero(mask), 9 + 2)
+        self.assertLess(np.count_nonzero(self._detect(frame, sky, rms, config={"wing_sigma": 0})), 9)
+
+    def test_wings_need_a_measured_rms_and_never_reach_a_star(self):
+        frame, sky, rms = self._noise_frame()
+        yy, xx = np.mgrid[:128, :128]
+        frame += 20000.0 * np.exp(-0.5 * ((yy - 90) ** 2 + (xx - 90) ** 2) / 1.4**2).astype(np.float32)
+        frame[61, 41] += 3000.0
+        frame[61, 42] = sky[61, 42] + 100.0
+        frame[61, 40] = sky[61, 40] + 100.0
+        rms[:, 42] = np.inf
+
+        mask = self._detect(frame, sky, rms)
+
+        self.assertEqual(mask[61, 40:43].tolist(), [True, True, False])
+        self.assertFalse(mask[80:100, 80:100].any())
+
+    def test_a_long_track_is_kept_unless_it_touches_the_upstream_mask(self):
+        frame, sky, rms = self._noise_frame()
+        steps = np.arange(40)
+        rows, cols = 30 + steps // 3, 40 + steps
+        frame[rows, cols] += 1500.0
+        upstream = np.zeros(frame.shape, dtype=bool)
+        upstream[33:40, 36:40] = True
+        upstream[25:32, 39] = True
+
+        self.assertGreater(np.mean(self._detect(frame, sky, rms)[rows, cols]), 0.95)
+        self.assertFalse(self._detect(frame, sky, rms, existing=upstream)[rows, cols].any())
+
+    def test_the_good_pixels_beside_a_dead_column_are_no_track(self):
+        frame, sky, rms = self._noise_frame(size=256)
+        dead = np.zeros(frame.shape, dtype=bool)
+        dead[:, 60] = dead[40:, 120:124] = True
+        frame[dead] = 0.0
+        frame[:, 180] *= 0.6
+        frame[:, 200] = np.nan
+        frame[100, 59] += 3000.0
+        alone = self._detect(self._noise_frame(size=256)[0], sky, rms)
+
+        mask = self._detect(frame, sky, rms)
+
+        self.assertTrue(mask[100, 59])
+        self.assertLess(np.count_nonzero(mask & ~alone), 12)
+
+    def test_one_bright_pixel_does_not_carry_a_long_faint_line(self):
+        frame, sky, rms = self._noise_frame()
+        line = np.zeros(frame.shape, dtype=bool)
+        line[20:100, 64] = True
+        frame[50, 64] += 3000.0
+        config = {"psf_aware": False, "wing_sigma": 0, "faint_cr": {"enable": False}}
+
+        with patch("weightmask.cosmics.detect_cosmics", return_value=(line, frame)):
+            self.assertFalse(self._detect(frame, sky, rms, config=config).any())
+            self.assertTrue(self._detect(frame + 200.0 * line, sky, rms, config=config)[line].all())
+
+    def test_a_solid_island_above_the_area_cut_is_dropped(self):
+        frame, sky, rms = self._noise_frame()
+        island = np.zeros(frame.shape, dtype=bool)
+        island[50:54, 50:54] = True
+        frame[island] += 5000.0
+
+        with patch("weightmask.cosmics.detect_cosmics", return_value=(island, frame)):
+            mask = self._detect(frame, sky, rms, config={"psf_aware": False, "faint_cr": {"enable": False}})
+
+        self.assertFalse(mask.any())
+
+    def test_astroscrappy_gets_the_saturation_level_in_electrons(self):
+        frame, sky, rms = self._noise_frame()
+        empty = np.zeros(frame.shape, dtype=bool)
+
+        with patch("weightmask.cosmics.detect_cosmics", return_value=(empty, frame)) as detector:
+            self._detect(frame, sky, rms)
+
+        self.assertEqual({call.kwargs["satlevel"] for call in detector.call_args_list}, {60000.0 * 1.6})
+
     def test_detect_cosmic_rays_with_existing_mask(self):
         """Test cosmic ray detection with existing masked pixels."""
         # Create test science data

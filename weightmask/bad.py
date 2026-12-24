@@ -2,12 +2,12 @@ import hashlib
 import json
 import os
 import re
-import warnings
 
 import numpy as np
-from scipy.ndimage import median_filter
+from scipy.ndimage import label, median_filter, uniform_filter
 
 from .config import section_config
+from .utils import nan_reduce, rms_valid_mask
 
 
 def global_median(flat_data):
@@ -32,22 +32,61 @@ def global_median(flat_data):
     return global_med
 
 
+def _median_at(values, pixels, size):
+    """``median_filter(values, size)`` at the ``(rows, columns)`` in ``pixels`` only."""
+    before = size // 2
+    padded = np.pad(values, (before, size - 1 - before), mode="symmetric")
+    windows = np.lib.stride_tricks.sliding_window_view(padded, (size, size))
+    rank = size * size // 2
+    medians = np.empty(pixels[0].size, dtype=values.dtype)
+    for start in range(0, medians.size, 16384):
+        chunk = slice(start, start + 16384)
+        samples = windows[pixels[0][chunk], pixels[1][chunk]].reshape(-1, size * size)
+        medians[chunk] = np.partition(samples, rank, axis=1)[:, rank]
+    return medians
+
+
+def _median_ratio_outliers(flat, clean, known_bad, size, low, high):
+    """Pixels whose ratio to the local median of ``clean`` is outside ``(low, high)``.
+
+    The same mask as dividing by ``median_filter(clean, size)``, at a fraction of
+    its cost: two box counts prove, almost everywhere, that the local median lies
+    within 25% of the array's own level, and a pixel well inside the thresholds for
+    every median in that range needs no exact one. Only the others get it.
+    """
+    positive = clean[::7, ::7]
+    positive = positive[positive > 0]
+    level = float(np.median(positive)) if positive.size else 1.0
+    lower, upper = 0.8 * level, 1.25 * level
+    # The median has ``size**2 // 2`` samples before it; half a sample of slack
+    # absorbs the rounding of the running mean.
+    split = (size * size // 2 + 0.5) / (size * size)
+    bracketed = uniform_filter((clean <= lower).astype(np.float32), size) < split
+    bracketed &= uniform_filter((clean < upper).astype(np.float32), size) > split
+    margin = 1e-4
+    clear = bracketed & (flat > low * upper * (1 + margin)) & (flat < high * lower * (1 - margin))
+    outliers = ~(clear | known_bad)
+    pixels = np.nonzero(outliers)
+    medians = _median_at(clean, pixels, size)
+    medians[medians <= 0] = 1e-6
+    with np.errstate(divide="ignore"):  # an integer flat cannot hold the 1e-6 floor
+        ratio = flat[pixels] / medians
+    outliers[pixels] = (ratio <= low) | (ratio >= high)
+    return outliers
+
+
 def _detect_bad_pixels_local(flat_data, config, global_med):
     """Detect bad pixels via local median deviation."""
     print("  Detecting bad pixels via local median deviation...")
     local_low_thresh = config["local_low_thresh"]
     local_high_thresh = config["local_high_thresh"]
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", category=RuntimeWarning)
-        # Smoothed flat as the illumination model; non-finite pixels take the
-        # global median so they do not corrupt the filter.
-        clean_flat = flat_data.copy()
-        clean_flat[~np.isfinite(clean_flat)] = global_med
-        smoothed_flat = median_filter(clean_flat, size=config["local_filter_size"])
-        smoothed_flat[smoothed_flat <= 0] = 1e-6
-        ratio = flat_data / smoothed_flat
-    pixel_mask_bool = (
-        (ratio <= local_low_thresh) | (ratio >= local_high_thresh) | (flat_data <= 0) | (~np.isfinite(flat_data))
+    finite = np.isfinite(flat_data)
+    pixel_mask_bool = ~finite | (flat_data <= 0)
+    # The local median is the illumination model. Non-finite pixels take the
+    # global median so they do not corrupt it.
+    clean_flat = np.where(finite, flat_data, np.asarray(global_med, dtype=flat_data.dtype))
+    pixel_mask_bool |= _median_ratio_outliers(
+        flat_data, clean_flat, pixel_mask_bool, config["local_filter_size"], local_low_thresh, local_high_thresh
     )
     print(
         f"    Found {np.count_nonzero(pixel_mask_bool)} bad pixels (Ratio < {local_low_thresh:.2f} or > {local_high_thresh:.2f})."
@@ -68,9 +107,9 @@ def _detect_bad_columns_derivative(flat_data, config, global_med):
     # but a partially bad column will just cause a sharp jump.
     # We take the derivative across columns (axis 1) of the column medians.
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", category=RuntimeWarning)
-        column_medians = np.array([np.nanmedian(flat_data[:, column]) for column in range(flat_data.shape[1])])
+    column_medians = np.array(
+        [nan_reduce(np.nanmedian, flat_data[:, column : column + 1], axis=0)[0] for column in range(flat_data.shape[1])]
+    )
 
     # Mask entirely NaN/Inf columns immediately
     invalid_cols = ~np.isfinite(column_medians)
@@ -274,6 +313,102 @@ def parse_section(section):
     if x1 == 0 or x2 == 0 or y1 == 0 or y2 == 0:
         return None
     return (min(y1, y2) - 1, max(y1, y2), min(x1, x2) - 1, max(x1, x2))
+
+
+def detect_blanked_pixels(sci_data, config, exclude=None):
+    """Pixels that hold 0 although the sky is well above 0, as a bool mask.
+
+    Archives write 0 into the dead columns, dead spots and lost readouts of a
+    calibrated frame; scaled integers can read back as 1e-11 instead. In a
+    sky-subtracted or very faint frame 0 is an ordinary value: nothing is masked
+    unless the median of the other pixels stands at least ``zero_sky_sigma`` times
+    their robust scatter above 0.
+    """
+    none = np.zeros(sci_data.shape, dtype=bool)
+    threshold = section_config("no_data", config)["zero_sky_sigma"]
+    usable = np.isfinite(sci_data)
+    if exclude is not None:
+        usable &= ~exclude
+    values = sci_data[usable]
+    if threshold == 0 or values.size == 0:
+        return none
+    values = values[:: max(1, values.size // 100000)].astype(np.float64)
+    tolerance = 1e-6 * np.percentile(np.abs(values), 99)
+    values = values[np.abs(values) > tolerance]
+    if values.size == 0:
+        return none
+    level = np.median(values)
+    scatter = 1.4826 * np.median(np.abs(values - level))
+    if scatter == 0 or level < threshold * scatter:
+        return none
+    return usable & (np.abs(sci_data) <= tolerance)
+
+
+_COLUMN_ROWS = 64  # a bad column is judged in blocks of this many rows, two of them at least
+_COLUMN_STEP = 4  # on every 4th row, whose median is exact enough
+_COLUMN_SKY = 12  # and against the columns up to this many pixels away
+
+
+def detect_bad_columns(data_sub, bkg_rms_map, masked, config):
+    """Stretches of one or two columns that stand sharply above or below the sky, as a bool mask.
+
+    A column can hold twice the sky over thousands of rows, with ordinary neighbours
+    (MegaCam 2501491p). Light cannot do that: a star arm or a trail along
+    the columns is as wide as the seeing at least, so that the pixels beside its edge
+    hold a good part of its brightness.
+
+    ``data_sub`` is the image without its sky and ``masked`` what earlier stages have
+    found. ``sigma`` of ``bad_columns`` is the least offset, in sky RMS; 0 disables.
+    """
+    bad = np.zeros(data_sub.shape, dtype=bool)
+    sigma = section_config("bad_columns", config)["sigma"]
+    n_blocks, n_columns = data_sub.shape[0] // _COLUMN_ROWS, data_sub.shape[1]
+    if sigma == 0 or n_blocks < 2 or n_columns < 2 * _COLUMN_SKY + 1:
+        return bad
+
+    def significance(rows, columns=slice(None)):
+        rms = bkg_rms_map[rows, columns]
+        known = ~masked[rows, columns] & np.isfinite(data_sub[rows, columns]) & rms_valid_mask(rms)
+        return np.where(known, data_sub[rows, columns] / np.where(known, rms, 1.0), np.nan)
+
+    sample = significance(slice(0, n_blocks * _COLUMN_ROWS, _COLUMN_STEP))
+    sample = np.sort(sample.reshape(n_blocks, -1, n_columns), axis=1)  # NaN last
+    count = np.count_nonzero(np.isfinite(sample), axis=1)
+    level = np.take_along_axis(sample, count[:, None] // 2 - (count[:, None] > 0), axis=1)[:, 0]
+    level[count < sample.shape[1] // 2] = np.nan
+
+    padded = np.pad(level, ((0, 0), (_COLUMN_SKY, _COLUMN_SKY)), constant_values=np.nan)
+    around = np.lib.stride_tricks.sliding_window_view(padded, 2 * _COLUMN_SKY + 1, axis=1)
+    sky = nan_reduce(np.nanmedian, around.reshape(-1, around.shape[-1]), axis=1).reshape(level.shape)
+    # A masked neighbour does not speak for light.
+    offset = np.pad(np.nan_to_num(level - sky), ((0, 0), (1, 1)))
+    found = np.zeros(level.shape, dtype=bool)
+    for sign in (1, -1):
+        height = sign * offset
+        for width in (1, 2):
+            inside = np.min([height[:, 1 + i : n_columns + 2 - width + i] for i in range(width)], axis=0)
+            beside = np.maximum(np.abs(offset[:, : n_columns + 1 - width]), np.abs(offset[:, 1 + width :]))
+            sharp = (inside > sigma) & (beside < 0.1 * inside + 0.5)
+            for i in range(width):
+                found[:, i : n_columns + 1 - width + i] |= sharp
+    for column in np.flatnonzero(np.any(found[1:] & found[:-1], axis=0)):
+        runs, n_runs = label(found[:, column])
+        for run in range(1, n_runs + 1):
+            blocks = np.flatnonzero(runs == run)
+            if blocks.size < 2:
+                continue
+            # The defect starts and ends inside a block.
+            start, stop = blocks[0] * _COLUMN_ROWS, (blocks[-1] + 1) * _COLUMN_ROWS
+            rows = slice(max(0, start - _COLUMN_ROWS), stop + _COLUMN_ROWS)
+            values = significance(rows, column) - np.median(sky[blocks, column])
+            half = 0.5 * np.median(level[blocks, column] - sky[blocks, column])
+            smooth = median_filter(np.nan_to_num(values, nan=2.0 * half), 15, mode="nearest")
+            pieces, _ = label(smooth * np.sign(half) > abs(half))
+            core = pieces[start - rows.start : stop - rows.start]
+            inside = np.flatnonzero(np.isin(pieces, np.unique(core[core > 0])))
+            if inside.size:
+                bad[rows.start + inside[0] : rows.start + inside[-1] + 1, column] = True
+    return bad & ~masked
 
 
 def detect_non_illuminated(shape, header):

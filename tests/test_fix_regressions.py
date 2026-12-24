@@ -9,6 +9,8 @@ Each test pins one fix behaviorally (observable result, not source text):
 - CR niter config is forwarded to astroscrappy (yml pins niter: 2)
 """
 
+import contextlib
+import io
 import os
 import tempfile
 import unittest
@@ -20,7 +22,7 @@ import numpy as np
 from weightmask import bad as bad_mod
 from weightmask import cosmics as cosmics_mod
 from weightmask import mef as cli_mod
-from weightmask.bad import detect_non_illuminated
+from weightmask.bad import detect_blanked_pixels, detect_non_illuminated
 from weightmask.config import configuration_errors, default_config, resolve_config, section_config
 from weightmask.contract import QualityBit, build_weight_product
 from weightmask.cosmics import _filter_faint_components
@@ -571,6 +573,54 @@ class TestNonIlluminatedNoData(unittest.TestCase):
         for hdr in ({}, {"DATASEC": None}, {"DATASEC": "nonsense"}, {"DATASEC": "[0:0,0:0]"}):
             m = detect_non_illuminated((64, 64), hdr)
             self.assertFalse(bool(m.any()))
+
+    @staticmethod
+    def _frame(level, noise, shape=(64, 64)):
+        data = np.random.default_rng(3).normal(level, noise, shape).astype(np.float32)
+        data[:, 20:23] = 0.0
+        return data
+
+    def test_blanked_pixels_are_found_only_under_a_bright_sky(self):
+        config = {"zero_sky_sigma": 5.0}
+        expected = np.zeros((64, 64), dtype=bool)
+        expected[:, 20:23] = True
+        frame = self._frame(300.0, 15.0)
+        np.testing.assert_array_equal(detect_blanked_pixels(frame, config), expected)
+        # BZERO + BSCALE * value leaves a rounding error, as in MegaCam exposure 1651279p.
+        frame[:, 20:23] = 7.275958e-12
+        np.testing.assert_array_equal(detect_blanked_pixels(frame, config), expected)
+        # A subtracted or very faint sky makes 0 an ordinary value.
+        for level, noise in ((0.0, 15.0), (40.0, 10.0)):
+            with self.subTest(level=level, noise=noise):
+                self.assertFalse(detect_blanked_pixels(self._frame(level, noise), config).any())
+        counts = np.random.default_rng(4).poisson(2.0, (64, 64)).astype(np.float32)
+        self.assertFalse(detect_blanked_pixels(counts, config).any())
+        self.assertFalse(detect_blanked_pixels(self._frame(300.0, 15.0), {"zero_sky_sigma": 0}).any())
+
+    def test_blanked_pixels_ignore_masked_and_degenerate_frames(self):
+        config = {"zero_sky_sigma": 5.0}
+        exclude = np.zeros((64, 64), dtype=bool)
+        exclude[:, 21] = True
+        blanked = detect_blanked_pixels(self._frame(300.0, 15.0), config, exclude)
+        self.assertTrue(blanked[:, 20].all())
+        self.assertFalse(blanked[:, 21].any())
+        for data in (np.zeros((8, 8), np.float32), np.full((8, 8), np.nan, np.float32)):
+            self.assertFalse(detect_blanked_pixels(data, config).any())
+
+    def test_a_blanked_block_leaves_the_sky_and_weight_beside_it_alone(self):
+        rng = np.random.default_rng(5)
+        data = rng.normal(340.0, 16.0, (512, 512)).astype(np.float32)
+        data[440:, 150:400] = 0.0
+        header = {"GAIN": 1.6, "RDNOISE": 5.0, "SATURATE": 65535.0}
+        with contextlib.redirect_stdout(io.StringIO()):
+            mask, ivar, weight, _confidence, sky, _info = process_image(data, header, None, default_config())
+        block = np.zeros(data.shape, dtype=bool)
+        block[440:, 150:400] = True
+        self.assertTrue(np.all(mask[block] & int(QualityBit.NO_DATA)))
+        self.assertTrue(np.all(weight[block] == 0))
+        self.assertFalse(np.any(mask[~block] & int(QualityBit.INVALID_VARIANCE)))
+        self.assertTrue(np.all(ivar[~block] > 0))
+        self.assertLess(float(np.max(np.abs(sky[~block] - 340.0))), 4.0)
 
     def test_no_data_bit_forces_exact_zero_weight(self):
         ivar = np.full((8, 8), 3.0, dtype=np.float32)

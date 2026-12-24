@@ -14,7 +14,7 @@ flat_masking:
   dead_ccd_min_hdus: 8           # skip the veto on small MEFs (too few siblings)
   dead_ccd_badpix_fraction: 0.9  # if already this fraction BAD, treat the CCD as dead
   bad_mask_cache: true           # reuse each flat HDU's bad-pixel mask across exposures
-                                 # (~20 s per 9.8 Mpix HDU otherwise); the key covers the
+                                 # (under 1 s per 9.8 Mpix HDU otherwise); the key covers the
                                  # flat's path/size/mtime, HDU index, shape and every setting
                                  # above; v4 masks are tile-size independent.
   bad_mask_cache_dir: null       # null → <flat directory>/.weightmask_cache
@@ -22,6 +22,14 @@ flat_masking:
 dark_masking:
   hot_sigma: 8.0                # hot if dark > median + hot_sigma * 1.4826*MAD; non-finites are BAD
                                 # assumes a mostly healthy HDU with uniform dark pedestal
+
+no_data:
+  zero_sky_sigma: 5.0           # pixels at exactly 0 are NO_DATA when the sky is this many robust
+                                # sigma above 0 (dead columns an archive blanked); 0 disables it
+
+bad_columns:
+  sigma: 5.0                    # sky RMS; one or two columns that stand this far above or below the
+                                # sky over 128 rows or more, too sharply for light, are BAD; 0 disables
 
 saturation:
   keyword: ["SATURATE", "SATUR", "SATURAT"]  # header advisory (first present); used if the clump fails the guard
@@ -45,11 +53,11 @@ saturation:
 sep_background:
   method: "sep"                  # "sep", "median_filter", or "robust_median_fallback"
   box_size: 128                  # pixels; SEP mesh box (bw/bh)
-  auto_box_scaling: true         # grow the box on large CCDs, capped by max_box_size
+  auto_box_scaling: true         # shrink the box on small detectors (box_size is the ceiling)
   filter_size: 3                 # SEP mesh-filter width (fw/fh)
   iterations: 2                  # object-mask / background refinement loops; 0 disables them
   mask_threshold: 0.8            # masked-fraction cut; above this, skip the mesh and use global SEP
-  max_box_size: 1024             # pixels; cap for auto_box_scaling
+  max_box_size: 1024             # pixels; largest box tried when a mesh fails
   median_kernel_size: 31         # pixels; kernel if method is median_filter
   smooth_surface_fallback: true  # if SEP fails, fall back rather than crash
   dip_repair_enable: true        # fill mesh undershoots next to bright masks when data agree
@@ -59,15 +67,19 @@ sep_background:
 
 cosmic_ray:
   sigclip: 8.5                   # historical shipped value; fixed dimensionless L.A.Cosmic significance
-  objlim: 15.0                   # contrast vs neighboring objects (stellar-core veto)
+  objlim: 5.0                    # contrast vs neighboring objects (stellar-core veto); higher
+                                 # also drops hits whose charge spread into the next pixels
   niter: 2                       # astroscrappy iterations
-  dynamic_objlim: true           # raise objlim when the PSF looks undersampled
+  dynamic_objlim: true           # raise objlim with the fraction of the frame already masked
   psf_aware: true                # extra peakiness gate so stars are not taken as CRs
   psf_fwhm_guess: 3.0            # pixels; FWHM used by that gate
   dilate_cr: false               # extra morphological grow of CR (usually off)
   dilation_radius: 0             # pixels; used only if dilate_cr
-  max_component_area: 12         # drop CR islands larger than this (likely stars/bleed)
+  max_component_area: 12         # drop CR islands larger than this (likely stars/bleed), unless
+                                 # they are thin tracks clear of the pixels masked upstream
   min_component_contrast_sigma: 4.0  # keep a CR island only if peak SNR exceeds this
+  wing_sigma: 3.0                # also flag pixels touching a CR this many sky RMS above the
+                                 # sky (its diffused charge); 0 disables
   single_pass: false             # fold the faint pass into one astroscrappy run (needs niter > 0 and faint_cr)
   sepmed: true                   # astroscrappy separable median (faster, same masks)
   cleantype: "meanmask"          # astroscrappy cleantype: median, medmask, meanmask or idw
@@ -114,7 +126,7 @@ sep_objects:
 
 streak_masking:
   enable: true                   # STREAK bit: binned Hough peaks + contours + strip refine + optional RANSAC
-  profile_accept: true           # keep only the fitted line; drop components wider than max_support_width
+  profile_accept: true           # keep only the part of a RANSAC trail that follows its fitted line
   houghpeak_params:
     enable: true                 # binned Hough-peak extractor
     bin: 4                       # spatial binning before the peak search
@@ -149,20 +161,26 @@ streak_masking:
     min_row_hits: 4              # along-trail occupancy gate
     min_row_hit_fraction: 0.20   # fraction of rows that must contain mask
     min_col_hit_fraction: 0.10   # fraction of columns that must contain mask
-    max_support_width: 12        # pixels; reject if the refined trail is wider
-    max_premasked_fraction: 0.25 # drop a streak component lying mostly in the upstream
-                                 # mask: it is not a new finding. Unconfirmed linear features
-                                 # sit at 0.02 on MegaCam; saturated-star bleed at 0.45.
+    max_support_width: 20        # pixels; reject if the trail is wider at half of its peak,
+                                 # counting the padding on both sides. Satellites are out of
+                                 # focus: 8 pixels wide on MegaCam at 500 km, plus the seeing.
+                                 # At most 12 for a line along a pixel row or column, where
+                                 # wider ones are detector bands
+    max_premasked_fraction: 0.25 # drop a line lying mostly in the upstream mask: it is not a
+                                 # new finding. Unconfirmed linear features sit at 0.02 on
+                                 # MegaCam; saturated-star bleed at 0.45.
+    edge_band: 32                # pixels; drop a line that runs inside this band along a side of
+                                 # the chip, where the response of the CCD ripples; 0 disables
     # OPTIONAL brightness veto. Set to null to disable it entirely.
     #
-    # Drop a component whose p90 exceeds this many background RMS. Measured on
+    # Drop a line whose p90 exceeds this many background RMS, unless it is as bright at
+    # one end as at the other and leaves its pixel row or column by more than 12 pixels:
+    # no artefact does both, and real satellites reach 90 (931329p). Measured on
     # MegaCam, in sigma: unconfirmed linear features 3.0 and 3.2; saturated-star bleed
     # 1138 and 1345; hot column group ~2000; bright star arm 155.
     #
-    # UNCALIBRATED AT THE HIGH END. 20 is a 6x margin above the two trails that
-    # exist locally -- a sample of two. A bright satellite constellation would be
-    # deleted by this rule, and nothing in the local corpus would ever show it.
-    # Raise it, or null it, if that matters more than the artefacts below.
+    # 50 stays below every artefact above. It was 20 until 0.4.0, for every line, which
+    # deleted bright satellites.
     #
     # Historical 0.2.0 veto measurements preceded the 0.2.1 object-mask fixes.
     # Correct upstream masks now suppress some of those artefacts on their own;
@@ -172,7 +190,7 @@ streak_masking:
     # persists at 0.90 across epochs of the same field, against 0.02 for a real
     # trail. `--persistence` uses that. The star arm persists at only 0.41 and is
     # not reliably caught that way.
-    max_component_sigma: 20.0
+    max_component_sigma: 50.0
     max_row_gap: 24              # Hough only: group support across short gaps from star masks
     min_row_run: 8               # reject short noise runs before grouping; gaps stay unfilled
     angle_fan_slack: 13.0        # pixels; support up to max_support_width + this retries +-0.25..1 deg rotations
@@ -194,9 +212,9 @@ streak_masking:
   #
   # MEASURED, not designed (benchmarks/star_trail_veto_window.py, 1024-px
   # synthetic non-sidereal fixture, 55 px star trails, family measured at 47 px):
-  #   a trail parallel to the field is dropped while it is under 189.0 px: the
-  #   crossing bisects at 3.985x the family's measured length, which is this
-  #   length_factor to within 0.4%, so the config sets exactly the boundary it
+  #   a trail parallel to the field is dropped while it is under 188.7 px: the
+  #   crossing bisects at 3.998x the family's measured length, which is this
+  #   length_factor to within 0.1%, so the config sets exactly the boundary it
   #   claims to. Length follows the trail's own angular rate, so a satellite
   #   flying parallel to the field's motion inside ~3.4 star-trail lengths is
   #   lost to this rule by design.
@@ -227,7 +245,8 @@ streak_masking:
   star_trail_veto:
     enable: true
     thresh_sig: 2.5              # sky-RMS units; elongated-source threshold
-    min_sources: 20              # fewer elongated sources in a mode than this = no family
+    min_sources: 20              # fewer separate elongated sources in a mode than this = no family;
+                                 # the pieces of one line count as one source
     mode_window_deg: 10.0        # full width of the dominant-mode orientation window
     max_angle_spread_deg: 10.0   # MAD of the family's angles must be under this
     min_elongation: 3.0          # major/minor axis ratio of a trailed source
@@ -244,6 +263,8 @@ streak_masking:
     dilation_radius: 1           # pixels; grow each RANSAC trail
     max_trials: 300              # RANSAC iterations
     max_trails: 3                # stop after this many residual lines
+    max_component_sigma: 20.0    # as in mask_params, but tight: no bright trail is left for this
+                                 # stage, and bright sources in a row are; null disables
     # Cost bounds for crowded fields. Both are inert on the fields this stage
     # was tuned on (2.3-4.6k candidates and tens of rejected models per HDU)
     # and bind only where the loop is otherwise unbounded: on non-sidereal

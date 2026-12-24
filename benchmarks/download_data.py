@@ -3,7 +3,9 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import urlretrieve
 
 import fitsio
@@ -72,6 +74,19 @@ def _quarantine_invalid_file(path):
         print(f"  Warning: failed to quarantine invalid file {path}: {e}")
 
 
+def _retrieve(url, path, attempts=4, pause=2.0):
+    """``urlretrieve``, tried again when the connection drops; the archives do that now and then."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return urlretrieve(url, path)
+        except OSError as error:
+            refused = isinstance(error, HTTPError) and error.code < 500
+            if refused or attempt == attempts:
+                raise
+            print(f"  Connection lost ({error}); trying again ...")
+            time.sleep(pause * 2 ** (attempt - 1))
+
+
 def download_http(url, out_path):
     if os.path.exists(out_path):
         print(f"  Already exists: {out_path}")
@@ -82,7 +97,7 @@ def download_http(url, out_path):
         # Download beside the destination and only publish completed bytes.
         with tempfile.TemporaryDirectory(dir=Path(out_path).parent) as tmp:
             pending = Path(tmp) / "download"
-            urlretrieve(url, pending)
+            _retrieve(url, pending)
             os.replace(pending, out_path)
         print(f"  Saved to {out_path}")
         return True

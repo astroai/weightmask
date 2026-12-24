@@ -385,9 +385,16 @@ class BoundedPrioritySampler:
             offsets = np.flatnonzero(np.isfinite(chunk) & (chunk > 0))
             if not offsets.size:
                 continue
-            candidate_values = chunk[offsets]
             candidate_pixels = offsets.astype(np.uint64) + np.uint64(stream_offset + start)
             candidate_priorities = _priority_keys(identity_label, candidate_pixels)
+            if self._priorities.size == self.max_samples:
+                # A full sample only ever takes candidates at or below its last priority.
+                contenders = candidate_priorities <= self._priorities.max()
+                offsets, candidate_pixels = offsets[contenders], candidate_pixels[contenders]
+                candidate_priorities = candidate_priorities[contenders]
+                if not offsets.size:
+                    continue
+            candidate_values = chunk[offsets]
             candidate_identities = np.full(offsets.size, identity_label, dtype=object)
             priorities = np.concatenate((self._priorities, candidate_priorities))
             identity_labels = np.concatenate((self._identity_labels, candidate_identities))

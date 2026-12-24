@@ -6,4 +6,4 @@ and ``ProducerMetadata.version``, which stamps every output map. The copy in
 ``tests/test_version_single_source.py`` asserts the two agree.
 """
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"

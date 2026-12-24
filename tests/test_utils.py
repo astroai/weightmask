@@ -1,9 +1,10 @@
 import unittest
+import warnings
 
 import numpy as np
 
 from weightmask.config import clean_config_dict
-from weightmask.utils import create_binary_mask, extract_hdu_spec
+from weightmask.utils import create_binary_mask, extract_hdu_spec, nan_reduce
 
 
 class TestUtils(unittest.TestCase):
@@ -143,6 +144,25 @@ class TestUtils(unittest.TestCase):
         cleaned = clean_config_dict(config)
         self.assertEqual(cleaned["list1"], [1, True, 3.14, "hello", {"nested": 42}])
         self.assertEqual(cleaned["list2"], [1, True, 3.14])
+
+
+class TestNanReduce(unittest.TestCase):
+    def test_rows_and_columns_without_a_number_give_nan_and_no_warning(self):
+        values = np.arange(12, dtype=np.float32).reshape(3, 4)
+        values[1] = np.nan
+        values[:, 2] = np.nan
+        values[0, 0] = np.nan
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=RuntimeWarning)
+            expected = [np.nanmedian(values, axis=axis) for axis in (0, 1)]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            for axis in (0, 1):
+                result = nan_reduce(np.nanmedian, values, axis)
+                np.testing.assert_array_equal(result, expected[axis])
+                self.assertEqual(result.dtype, np.float32)
+            self.assertTrue(np.isnan(nan_reduce(np.nanmedian, np.full((2, 3), np.nan), 1)).all())
+            np.testing.assert_array_equal(nan_reduce(np.nanmedian, np.array([[1, 3], [5, 7]]), 0), [3, 5])
 
 
 if __name__ == "__main__":
