@@ -11,6 +11,7 @@ from weightmask.objects import detect_objects
 from weightmask.streaks import (
     _denser_than_its_flanks,
     _fades_from_a_star,
+    _is_new_trail,
     _is_steady,
     _refine_trail_mask,
     detect_streaks,
@@ -78,6 +79,47 @@ class TestStarSpikes(unittest.TestCase):
                     self.assertGreater(np.mean(_detect(frame, existing)[trail & ~existing]), 0.9)
 
 
+class TestBrightAndWideTrails(unittest.TestCase):
+    """Real satellites pass 90 sky RMS and 10 pixels FWHM on MegaCam (931329p, 831147p)."""
+
+    def test_any_steady_line_across_the_pixel_grid_is_a_trail(self):
+        for sigma, fwhm in ((90.0, 6.0), (1000.0, 6.0), (3.0, 11.0)):
+            with self.subTest(sigma=sigma, fwhm=fwhm):
+                frame = _noise(8)
+                trail = _line(frame, angle_deg=2.0, brightness=lambda r: sigma, fwhm=fwhm)
+                self.assertGreater(np.mean(_detect(frame, np.zeros(SHAPE, dtype=bool))[trail]), 0.98)
+
+    def test_a_bright_line_along_the_pixel_grid_is_a_defect(self):
+        frame = _noise(8)
+        line = _line(frame, angle_deg=90.0, brightness=lambda r: 90.0)
+        self.assertFalse(np.any(_detect(frame, np.zeros(SHAPE, dtype=bool)) & line))
+
+    def test_a_line_is_judged_as_a_whole(self):
+        refined = np.zeros((200, 400), dtype=bool)
+        refined[100:106, :] = True
+        rms = np.ones(refined.shape, dtype=np.float32)
+        data = np.where(refined, 90.0, 0.0).astype(np.float32)
+        limits = default_config()["streak_masking"]["mask_params"]
+
+        def is_new(masked_columns=0, steady=True, drift=50.0, width=10, **changes):
+            existing = np.zeros(refined.shape, dtype=bool)
+            existing[:, :masked_columns] = True
+            info = {"steady": steady, "drift": drift, "support_width": width}
+            return bool(_is_new_trail(refined, info, data, rms, existing, limits | changes))
+
+        self.assertTrue(is_new())
+        self.assertFalse(is_new(steady=False))
+        self.assertFalse(is_new(drift=5.0))
+        self.assertTrue(is_new(steady=False, max_component_sigma=None))
+        # Only a detector band is as wide as this along the pixel grid.
+        self.assertTrue(is_new(width=18, max_component_sigma=None))
+        self.assertTrue(is_new(width=12, drift=5.0, max_component_sigma=None))
+        self.assertFalse(is_new(width=13, drift=5.0, max_component_sigma=None))
+        # An earlier stage had it: more than max_premasked_fraction of all its pixels.
+        self.assertTrue(is_new(masked_columns=80))
+        self.assertFalse(is_new(masked_columns=120))
+
+
 class TestFadesFromAStar(unittest.TestCase):
     def setUp(self):
         self.positions = np.arange(1200.0)
@@ -106,6 +148,26 @@ class TestFadesFromAStar(unittest.TestCase):
         self.assertTrue(self._fades(flux))
         self.assertFalse(self._fades(flux, dashed=True))
         self.assertTrue(self._fades(4.0 * (250.0 / self.distance) ** 3, dashed=True))
+
+    def test_a_spike_that_falls_slowly_is_known_by_its_reach(self):
+        """Within the reach of the star's light, sqrt(0.2 L) pixels, a line may lose a quarter."""
+        slow = 4.0 * (250.0 / self.distance) ** 0.7
+        self.assertGreater(np.sqrt(0.2 * np.sum(self.strip)), 300)
+        near = np.where(self.distance < 380, slow, np.nan)
+        self.assertTrue(self._fades(near))
+        # The same light on a longer line, or on a line that passes beside the star, proves nothing.
+        self.assertFalse(self._fades(slow))
+        self.assertFalse(self._fades(near, strip=np.roll(self.strip, 20, axis=1)))
+        # A trail does not, and one may be brighter away from the star.
+        for trail in (4.0, 2.0 + 0.005 * self.distance):
+            self.assertFalse(self._fades(np.where(self.distance < 380, trail, np.nan)))
+
+    def test_a_piece_of_the_edge_of_a_spike_is_known_by_its_reach(self):
+        """It misses the star, so that it need not be brightest beside it."""
+        edge = np.where((self.positions < 600) & (self.distance < 380), 4.0 + 0.03 * self.distance, np.nan)
+        self.assertFalse(self._fades(edge))
+        self.assertTrue(self._fades(edge, dashed=True))
+        self.assertFalse(self._fades(np.where(np.isfinite(edge), 8.0, np.nan), dashed=True))
 
     def test_without_a_bright_star_nothing_is_a_spike(self):
         self.assertFalse(self._fades(4.0 * (250.0 / self.distance) ** 3, strip=np.minimum(self.strip, 200.0)))

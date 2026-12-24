@@ -162,6 +162,13 @@ trail-aligned strip is refined on the full-resolution image:
   of the profile's peak; the mask extends to where the profile falls below
   `profile_sigma_threshold`. The ends come from the last stretch of the trail that
   holds flux in a window of 33 pixels.
+- Each fitted line is then judged as a whole. It is dropped when more than
+  `max_premasked_fraction` of it was masked by the earlier stages, or when it is
+  brighter than `max_component_sigma`. A line brighter than that is still a trail when
+  its brightness is steady from end to end and it leaves its pixel row or column by
+  more than 12 pixels: a star arm is not steady, and a bad column or a bleed trail
+  follows the grid. A line that does follow it is dropped when it is wider than 12
+  pixels, as a band of bad columns or rows can be.
 - Optional sparse RANSAC on residual bright pixels for dashed trails. A line must
   hold four times as many of them as a band of its width on either side, because
   any line through the halo of a bright star holds many.
@@ -173,12 +180,22 @@ of those stars would have there (`L` is a star's light, `r` the distance from it
 A trail is as bright in the faintest third as in the others. A spike is less than
 half as bright there, and no brighter than ten times what `sum(L / r²)` predicts
 from the brighter thirds. A dashed trail passes when its dashes are equally bright
-in all three. A line that covers a part of the frame's chord is scored over its own
-length when its brightness is steady from end to end, and over the whole chord
-otherwise, because the pieces of a spike are short and uneven. Measured on the figure of
+in all three. Measured on the figure of
 [issue 80](https://github.com/astroai/weightmask/issues/80), the spikes of two
 saturated stars on CFHT MegaCam fall as `r` to the power -3 between 230 and 470
 pixels from the star, split into arms that leave the pixel rows by 1 to 2.5 degrees.
+
+Some spikes fall more slowly than that close to their star. A line that runs through a
+star (within 12 pixels of its centre) and stays within `sqrt(0.2 L)` pixels of it,
+which is as far as such spikes were seen on MegaCam, is therefore a spike as soon as
+its faintest third has lost a quarter of its brightness, unless all but a fifth of it is
+steady: a trail that passes the star is brighter there. A line that RANSAC finds there
+must be steady, as it may be the edge of a spike, which can be brightest anywhere.
+Several stars on one line cover it together.
+
+A line that covers a part of the frame's chord is scored over its own length when its
+brightness is steady from end to end, and over the whole chord otherwise, because the
+pieces of a spike are short and uneven.
 
 A line that stays within `edge_band` pixels (32) of a side of the lit area, and is
 longer than four times that, is dropped too. The response of a CCD ripples there: on

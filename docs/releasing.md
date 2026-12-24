@@ -39,6 +39,35 @@ and require a passed report. Missing data produces a skip,
 which is not qualification. This data-backed gate remains an explicit local
 check; ordinary CI does not download or run the campaign.
 
+## Real exposures
+
+Simulations and the gate missed faults that whole exposures showed at once. Before a
+release that changes a mask, the sky or the variance, run it and the previous release
+on these public CFHT MegaCam exposures, all CCDs. The archive serves them without a
+login at `https://www.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/data/pub/CFHT/<id>.fits.fz`.
+
+| exposure | what it tests |
+|---|---|
+| `3015877p` | a real satellite trail over eight CCDs that ends inside ccd09 |
+| `831147p` | a wide real trail over nine CCDs, ccd03 to ccd11, 7 pixels FWHM and 2 sky RMS |
+| `931329p` | a very bright real trail over ccd00 to ccd04, and the bright stars of the Orion nebula |
+| `3015869p` | a real trail fainter than the noise of a pixel on ccd06, ccd14, ccd23, ccd31 and ccd32 |
+| `2514827p`, `2780860p` | bright stars whose diffraction spikes are not trails (#80) |
+| `2079618p` | no trail on any CCD; ccd22 is brighter along its sides |
+| `1651279p` | the dense star cluster NGC 6791 |
+
+For each CCD, check that
+
+- `(image - sky) * sqrt(inverse variance)` has a scatter of 1 within a few percent and
+  a median near 0 over the pixels without a flag;
+- no good pixel has `INVALID_VARIANCE`, and every pixel the archive blanked with 0 has
+  `NO_DATA` or `BAD`;
+- `STREAK` covers a trail that can be seen, and nothing else. Look at the pictures.
+
+Run one exposure with its flat and mask as well. The headers of the `p` files name them
+in `IMRED_FF` and `IMRED_MK`, and the same address serves most of them. The mask is a
+keep-map for `--badpix_mask`.
+
 ## Science-gate floors
 
 `benchmarks/science_gate.py` refuses a run on four floors. They were re-derived

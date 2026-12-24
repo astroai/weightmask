@@ -188,7 +188,11 @@ streak_masking:
 ```
 
 `mask_params.max_support_width` rejects a trail that is wider than this at half
-of its peak brightness, counting the padding on both sides. The mask itself
+of its peak brightness, counting the padding on both sides. Satellites are out of
+focus for a large telescope: on CFHT (3.6 m) one at 500 km is 8 pixels wide before the
+seeing. A larger telescope, or smaller pixels, may need a higher limit. For a line that
+follows a pixel row or column the limit is never above 12, because the wider ones are
+bands of the detector. The mask itself
 follows the trail out to `profile_sigma_threshold`, so a bright trail gets a mask
 wider than this limit. `profile_accept` keeps only the part of a RANSAC trail
 that follows its fitted line; the other two extractors draw their mask from the
@@ -204,15 +208,18 @@ chip, where the response of the CCD ripples. A trail that leaves the frame cross
 band and is kept.
 
 `max_premasked_fraction` drops a
-streak component lying mostly inside the mask the earlier stages already
+line lying mostly inside the mask the earlier stages already
 produced, because that is not a new finding: on real MegaCam amps a saturated
 star's bleed measures 0.45 and an unconfirmed linear feature 0.02.
 
 ### The brightness veto is optional, and uncalibrated
 
-`max_component_sigma` drops a component whose 90th percentile exceeds the given
+`max_component_sigma` drops a line whose 90th percentile exceeds the given
 number of background RMS, using pixels outside the existing mask. A known star
-crossed by an accepted fitted trail does not supply that brightness statistic.
+crossed by an accepted fitted trail does not supply that brightness statistic. A line
+that is steady from end to end and runs across the pixel grid (it leaves its row or
+column by more than 12 pixels) is kept at any brightness: no artefact below does both,
+and a real satellite trail reaches 90 (931329p).
 **Set it to `null` to disable it.** Historical measured p90 on MegaCam, in sigma:
 
 | feature | p90 |
@@ -223,9 +230,8 @@ crossed by an accepted fitted trail does not supply that brightness statistic.
 | hot column group | ~2000 |
 
 The threshold of 50 lies below every artefact in this table. It is a provisional
-setting, not a measured constant: a trail brighter than that is deleted by this
-rule. Until 0.4.0 it was 20, which a satellite of about magnitude 7 already
-reaches on MegaCam (an estimate, for 0.5 degrees per second and a 300 s r-band sky). Raise it, or null it, for brighter trails.
+setting, not a measured constant: a brighter trail that is uneven, or runs along a
+row or column, is deleted by this rule. Until 0.4.0 it was 20 for every line.
 RANSAC trails keep the limit of 20 (`sparse_ransac_params.max_component_sigma`):
 a bright trail is found before that stage, and what is left for it in a row of
 bright pixels is a row of sources.

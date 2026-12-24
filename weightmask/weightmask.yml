@@ -161,23 +161,26 @@ streak_masking:
     min_row_hits: 4              # along-trail occupancy gate
     min_row_hit_fraction: 0.20   # fraction of rows that must contain mask
     min_col_hit_fraction: 0.10   # fraction of columns that must contain mask
-    max_support_width: 12        # pixels; reject if the trail is wider at half of its peak,
-                                 # counting the padding on both sides
-    max_premasked_fraction: 0.25 # drop a streak component lying mostly in the upstream
-                                 # mask: it is not a new finding. Unconfirmed linear features
-                                 # sit at 0.02 on MegaCam; saturated-star bleed at 0.45.
+    max_support_width: 20        # pixels; reject if the trail is wider at half of its peak,
+                                 # counting the padding on both sides. Satellites are out of
+                                 # focus: 8 pixels wide on MegaCam at 500 km, plus the seeing.
+                                 # At most 12 for a line along a pixel row or column, where
+                                 # wider ones are detector bands
+    max_premasked_fraction: 0.25 # drop a line lying mostly in the upstream mask: it is not a
+                                 # new finding. Unconfirmed linear features sit at 0.02 on
+                                 # MegaCam; saturated-star bleed at 0.45.
     edge_band: 32                # pixels; drop a line that runs inside this band along a side of
                                  # the chip, where the response of the CCD ripples; 0 disables
     # OPTIONAL brightness veto. Set to null to disable it entirely.
     #
-    # Drop a component whose p90 exceeds this many background RMS. Measured on
+    # Drop a line whose p90 exceeds this many background RMS, unless it is as bright at
+    # one end as at the other and leaves its pixel row or column by more than 12 pixels:
+    # no artefact does both, and real satellites reach 90 (931329p). Measured on
     # MegaCam, in sigma: unconfirmed linear features 3.0 and 3.2; saturated-star bleed
     # 1138 and 1345; hot column group ~2000; bright star arm 155.
     #
-    # UNCALIBRATED AT THE HIGH END. 50 stays below every artefact above. It was
-    # 20 until 0.4.0, six times the two trails that exist locally, which deleted
-    # any bright satellite: one of about magnitude 7 reaches 20 (an estimate).
-    # Raise it, or null it, for brighter ones.
+    # 50 stays below every artefact above. It was 20 until 0.4.0, for every line, which
+    # deleted bright satellites.
     #
     # Historical 0.2.0 veto measurements preceded the 0.2.1 object-mask fixes.
     # Correct upstream masks now suppress some of those artefacts on their own;

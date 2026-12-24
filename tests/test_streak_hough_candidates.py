@@ -203,7 +203,7 @@ class TestScoreCandidate(unittest.TestCase):
     def test_wide_support_is_penalised(self):
         narrow = _score_candidate(self._candidate(), self._mask(300), self._info(support_width=8), None)
         wide = _score_candidate(self._candidate(), self._mask(300), self._info(support_width=20), None)
-        self.assertAlmostEqual(narrow - wide, 0.45 * (20.0 - 8.0) / 12.0, places=9)
+        self.assertAlmostEqual(narrow - wide, 0.45 * (20.0 - 8.0) / 24.0, places=9)
 
     def test_existing_mask_overlap_is_penalised(self):
         refined = self._mask(300)

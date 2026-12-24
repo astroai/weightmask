@@ -5,15 +5,16 @@ the veto. The two facts worth pinning are separate and both have been true here:
 
 * the known hot column is removed by the shipped veto and appears when disabled;
 * it does not touch the two known linear features, at any setting including
-  ``null``, because they measure 3.0 and 3.2 sigma against a threshold of 20.
+  ``null``, because they measure 3.0 and 3.2 sigma against a threshold of 50.
 
 The second is the one that matters for correctness. A deletion of the Hough
 stage passed the whole suite while dropping one of those features to zero, because
 nothing asserted that the pipeline still finds them. These tests do.
 
-The veto is also uncalibrated at the high end: 20 is a 6x margin above a sample
-of two features. That is recorded in weightmask.yml and is a deliberate
-provisional setting, not a measured constant.
+The veto is also uncalibrated: 50 lies between the artefacts and a sample of a few
+features. That is recorded in weightmask.yml and is a deliberate provisional
+setting, not a measured constant. A steady line across the pixel grid is a trail at
+any brightness (tests/test_star_spikes.py).
 
 Data-backed cases skip when benchmark_data/megacam is absent rather than passing
 vacuously.

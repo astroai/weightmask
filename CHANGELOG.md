@@ -32,11 +32,17 @@ with known truth; the new defaults have not been qualified on real frames yet.
 - New `cosmic_ray.wing_sigma` (3): pixels that touch a cosmic ray and stand that
   many sky RMS above the sky get `CR` too. 0 restores the former masks.
 - `streak_masking.mask_params.max_component_sigma` is 50 instead of 20, which
-  deleted bright satellite trails. RANSAC trails keep 20, in the new
+  deleted bright satellite trails, and no longer applies to a line that is steady from
+  end to end and runs across the pixel grid. RANSAC trails keep 20, in the new
   `sparse_ransac_params.max_component_sigma`.
 - `streak_masking.mask_params.max_support_width` limits the width of a trail at
   half of its peak instead of its width above the noise, which grows with the
-  brightness of the trail. `profile_accept` applies to RANSAC trails only.
+  brightness of the trail. It is 20 pixels instead of 12, because satellites are out of
+  focus for a large telescope; 12 still holds along a pixel row or column.
+  `profile_accept` applies to RANSAC trails only.
+- `streak_masking.mask_params.max_premasked_fraction` and `max_component_sigma` judge
+  a fitted trail as a whole. The stars on a trail cut it into pieces, and a piece
+  between two of them could be dropped alone.
 - The star-trail veto counts the pieces of one line as one source, so that a broken
   satellite trail is no longer taken for the trails of the field's stars.
 
@@ -45,9 +51,10 @@ with known truth; the new defaults have not been qualified on real frames yet.
 - Diffraction spikes of saturated stars are rarely flagged as `STREAK` now (#80). A
   line that is bright beside a star and fades away from it is a spike, and bright
   pixels must cover four times as much of a RANSAC line as of a band beside it, which
-  is not so for a line through a halo. On 16 simulated frames with one or two
-  saturated stars whose spikes fall as in #80, false `STREAK` pixels go from 183,392
-  to 0 and all 12 trails are found, each at 86% or more.
+  is not so for a line through a halo. A line that stays close to its star is held to
+  a stricter limit. On 16 simulated frames with one or two saturated stars whose spikes
+  fall as in #80, false `STREAK` pixels go from 183,392 to 0 and all 12 trails are
+  found, each at 97% or more.
 - A streak is masked over its whole width and length. The mask had holes in a
   slanted trail, missed the wings of a bright one, ran past the end of a short one
   and lost most faint ones. Simulated full-length trails of 3.5 to 6.5 pixels FWHM
