@@ -382,17 +382,27 @@ def _process_all_hdus_to_paths(
         flat_cfg = config["flat_masking"]
         flat_meds: dict = {}
         flat_shapes: dict = {}
-        for i in hdus_to_process:
-            if i < len(hdul_flat):
+
+        def _flat_level(i):
+            """(median, shape) of one flat HDU; a file on disk is reopened, as handles are not thread-safe."""
+            handle = fitsio.FITS(fl_path_u, "r") if fl_path_u is not None else hdul_flat
+            try:
+                flat_data = np.ascontiguousarray(handle[i].read().astype(np.float32, copy=False))
+                return global_median(flat_data), flat_data.shape
+            finally:
+                if handle is not hdul_flat:
+                    handle.close()
+
+        flat_hdus = [i for i in hdus_to_process if i < len(hdul_flat)]
+        # Each worker holds one flat CCD at a time, so memory stays at the
+        # worker window that the processing below already needs.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=eff_workers if fl_path_u else 1) as ex:
+            levels = {i: ex.submit(_flat_level, i) for i in flat_hdus}
+            for i, level in levels.items():
                 try:
-                    flat_data = np.ascontiguousarray(hdul_flat[i].read().astype(np.float32, copy=False))
-                    flat_meds[i] = global_median(flat_data)
-                    flat_shapes[i] = flat_data.shape
+                    flat_meds[i], flat_shapes[i] = level.result()
                 except Exception as e:
                     print(f"    WARNING: Failed to read flat for HDU {i}: {e}")
-        # Tactic D: medians stay sequential (cheap reads for the dead-CCD
-        # veto); the 15x15 flat-mask medians run in the ThreadPoolExecutor
-        # workers (process_hdu).
         _veto_dead_ccd_hdus(flat_bad_masks, flat_meds, flat_cfg, flat_shapes=flat_shapes)
         print(f"  Flat medians ready for {len(flat_meds)} HDUs ({len(flat_bad_masks)} vetoed dead)")
     conf_scope = config["confidence_params"]["normalize_scope"]
