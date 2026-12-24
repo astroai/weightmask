@@ -8,11 +8,21 @@ import numpy as np
 from scipy.ndimage import median_filter, uniform_filter
 
 from weightmask import QUALITY_BITS
-from weightmask.bad import _detect_bad_pixels_local, compute_flat_bad_mask, detect_dark_hot_pixels
+from weightmask.bad import (
+    _detect_bad_pixels_local,
+    compute_flat_bad_mask,
+    detect_bad_columns,
+    detect_dark_hot_pixels,
+)
 from weightmask.config import default_config
 from weightmask.mef import process_all_hdus
 from weightmask.process import process_image
 from weightmask.satur import detect_saturated_pixels
+
+
+def _gaussian_column(shape, column, fwhm):
+    """A trail along the columns with a peak of 1."""
+    return np.exp(-4.0 * np.log(2.0) * ((np.arange(shape[1]) - column) / fwhm) ** 2) * np.ones((shape[0], 1))
 
 
 class TestBadPixels(unittest.TestCase):
@@ -347,6 +357,72 @@ class TestBadPixels(unittest.TestCase):
         ):
             with self.subTest(config=config), self.assertRaises(ValueError):
                 detect_dark_hot_pixels(np.zeros((8, 8)), config)
+
+
+class TestBadColumnsInTheImage(unittest.TestCase):
+    """Columns at twice the sky, with ordinary neighbours, as in MegaCam exposure 2501491p."""
+
+    SHAPE = (1000, 300)
+
+    def _found(self, signal, masked=None, noise=1.0, **config):
+        data = np.random.default_rng(2).normal(0.0, noise, self.SHAPE) + noise * signal
+        masked = np.zeros(self.SHAPE, dtype=bool) if masked is None else masked
+        rms = np.full(self.SHAPE, noise, dtype=np.float32)
+        return detect_bad_columns(data.astype(np.float32), rms, masked, config)
+
+    def test_a_stretch_is_found_from_its_first_to_its_last_row(self):
+        for level in (26.0, 8.0, -30.0):
+            for columns in (slice(100, 101), slice(100, 102), slice(0, 1), slice(299, 300)):
+                for rows in (slice(0, 1000), slice(333, 777), slice(700, 1000)):
+                    with self.subTest(level=level, columns=columns, rows=rows):
+                        signal = np.zeros(self.SHAPE)
+                        signal[rows, columns] = level
+                        found = self._found(signal, noise=25.0)
+                        self.assertGreater(np.mean(found[rows, columns]), 0.98)
+                        self.assertLess(np.count_nonzero(found[signal == 0]), 16)
+
+    def test_columns_on_both_sides_of_a_blanked_one_are_found(self):
+        signal, masked = np.zeros(self.SHAPE), np.zeros(self.SHAPE, dtype=bool)
+        signal[:, 99:102] = 26.0
+        masked[:, 100] = True
+        found = self._found(signal, masked)
+        self.assertTrue(np.all(found[:, [99, 101]]))
+        self.assertEqual(np.count_nonzero(found), 2 * self.SHAPE[0])
+
+    def test_light_is_wider_than_a_bad_column(self):
+        for fwhm in (2.0, 3.0, 6.0):
+            for column in (150.0, 150.5):
+                with self.subTest(fwhm=fwhm, column=column):
+                    self.assertFalse(np.any(self._found(300.0 * _gaussian_column(self.SHAPE, column, fwhm))))
+
+    def test_faint_short_or_unmeasured_columns_are_left_alone(self):
+        signal = np.zeros(self.SHAPE)
+        signal[:, 100] = 3.0
+        signal[400:460, 200] = 50.0
+        self.assertFalse(np.any(self._found(signal)))
+        signal[:, 100] = 26.0
+        self.assertTrue(np.any(self._found(signal)))
+        self.assertFalse(np.any(self._found(signal, sigma=0)))
+        self.assertFalse(np.any(self._found(signal, np.ones(self.SHAPE, dtype=bool))))
+        no_rms = np.full(self.SHAPE, np.inf, dtype=np.float32)
+        self.assertFalse(np.any(detect_bad_columns(signal, no_rms, np.zeros(self.SHAPE, dtype=bool), {})))
+        self.assertFalse(np.any(detect_bad_columns(np.ones((50, 50)), np.ones((50, 50)), np.zeros((50, 50), bool), {})))
+
+    def test_the_column_is_bad_and_its_neighbours_keep_their_weight(self):
+        data = np.random.default_rng(6).normal(600.0, 20.0, self.SHAPE).astype(np.float32)
+        data[200:, 120] += 600.0
+        given = np.zeros(self.SHAPE, dtype=bool)
+        mask, _ivar, weight, _confidence, _sky, info = process_image(
+            data, {"GAIN": 1.6, "RDNOISE": 5.0, "SATURATE": 65535.0}, None, {}, bad_mask=given
+        )
+        column = np.zeros(self.SHAPE, dtype=bool)
+        column[200:, 120] = True
+        self.assertGreater(np.mean((mask[column] & QUALITY_BITS["BAD"]) > 0), 0.99)
+        self.assertGreater(np.mean(weight[column] == 0), 0.99)
+        self.assertFalse(np.any(mask & QUALITY_BITS["STREAK"]))
+        self.assertGreater(np.mean(weight[200:, [119, 121]] > 0), 0.99)
+        self.assertTrue(np.all(info["individual_masks"]["bad"] == ((mask & QUALITY_BITS["BAD"]) > 0)))
+        self.assertFalse(np.any(given), "the caller's mask is left alone")
 
 
 if __name__ == "__main__":

@@ -79,7 +79,9 @@ OR'd into `BAD`. `--dark_image` ORs hot pixels into `BAD`, using
 takes ready-made bad-pixel masks instead (see [api.md](api.md#weightmaskprocess)).
 Without a flat, `F = 1` and flat-based `BAD` detection is skipped. Dead pixels then
 keep their weight unless `--badpix_mask` marks them or the frame holds 0 there: zeros
-under a bright sky are `NO_DATA` (`no_data.zero_sky_sigma`, default 5).
+under a bright sky are `NO_DATA` (`no_data.zero_sky_sigma`, default 5). A stretch of one
+or two columns that stands sharply above or below the sky is `BAD` with or without a flat
+(`bad_columns.sigma`, default 5 sky RMS).
 
 `dark_masking.hot_sigma` selects positive dark outliers above the HDU median
 in robust-sigma units (default 8). Zero and negative dark values are valid;

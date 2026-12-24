@@ -4,10 +4,10 @@ import os
 import re
 
 import numpy as np
-from scipy.ndimage import uniform_filter
+from scipy.ndimage import label, median_filter, uniform_filter
 
 from .config import section_config
-from .utils import nan_reduce
+from .utils import nan_reduce, rms_valid_mask
 
 
 def global_median(flat_data):
@@ -342,6 +342,73 @@ def detect_blanked_pixels(sci_data, config, exclude=None):
     if scatter == 0 or level < threshold * scatter:
         return none
     return usable & (np.abs(sci_data) <= tolerance)
+
+
+_COLUMN_ROWS = 64  # a bad column is judged in blocks of this many rows, two of them at least
+_COLUMN_STEP = 4  # on every 4th row, whose median is exact enough
+_COLUMN_SKY = 12  # and against the columns up to this many pixels away
+
+
+def detect_bad_columns(data_sub, bkg_rms_map, masked, config):
+    """Stretches of one or two columns that stand sharply above or below the sky, as a bool mask.
+
+    A column can hold twice the sky over thousands of rows, with ordinary neighbours
+    (MegaCam 2501491p). Light cannot do that: a star arm or a trail along
+    the columns is as wide as the seeing at least, so that the pixels beside its edge
+    hold a good part of its brightness.
+
+    ``data_sub`` is the image without its sky and ``masked`` what earlier stages have
+    found. ``sigma`` of ``bad_columns`` is the least offset, in sky RMS; 0 disables.
+    """
+    bad = np.zeros(data_sub.shape, dtype=bool)
+    sigma = section_config("bad_columns", config)["sigma"]
+    n_blocks, n_columns = data_sub.shape[0] // _COLUMN_ROWS, data_sub.shape[1]
+    if sigma == 0 or n_blocks < 2 or n_columns < 2 * _COLUMN_SKY + 1:
+        return bad
+
+    def significance(rows, columns=slice(None)):
+        rms = bkg_rms_map[rows, columns]
+        known = ~masked[rows, columns] & np.isfinite(data_sub[rows, columns]) & rms_valid_mask(rms)
+        return np.where(known, data_sub[rows, columns] / np.where(known, rms, 1.0), np.nan)
+
+    sample = significance(slice(0, n_blocks * _COLUMN_ROWS, _COLUMN_STEP))
+    sample = np.sort(sample.reshape(n_blocks, -1, n_columns), axis=1)  # NaN last
+    count = np.count_nonzero(np.isfinite(sample), axis=1)
+    level = np.take_along_axis(sample, count[:, None] // 2 - (count[:, None] > 0), axis=1)[:, 0]
+    level[count < sample.shape[1] // 2] = np.nan
+
+    padded = np.pad(level, ((0, 0), (_COLUMN_SKY, _COLUMN_SKY)), constant_values=np.nan)
+    around = np.lib.stride_tricks.sliding_window_view(padded, 2 * _COLUMN_SKY + 1, axis=1)
+    sky = nan_reduce(np.nanmedian, around.reshape(-1, around.shape[-1]), axis=1).reshape(level.shape)
+    # A masked neighbour does not speak for light.
+    offset = np.pad(np.nan_to_num(level - sky), ((0, 0), (1, 1)))
+    found = np.zeros(level.shape, dtype=bool)
+    for sign in (1, -1):
+        height = sign * offset
+        for width in (1, 2):
+            inside = np.min([height[:, 1 + i : n_columns + 2 - width + i] for i in range(width)], axis=0)
+            beside = np.maximum(np.abs(offset[:, : n_columns + 1 - width]), np.abs(offset[:, 1 + width :]))
+            sharp = (inside > sigma) & (beside < 0.1 * inside + 0.5)
+            for i in range(width):
+                found[:, i : n_columns + 1 - width + i] |= sharp
+    for column in np.flatnonzero(np.any(found[1:] & found[:-1], axis=0)):
+        runs, n_runs = label(found[:, column])
+        for run in range(1, n_runs + 1):
+            blocks = np.flatnonzero(runs == run)
+            if blocks.size < 2:
+                continue
+            # The defect starts and ends inside a block.
+            start, stop = blocks[0] * _COLUMN_ROWS, (blocks[-1] + 1) * _COLUMN_ROWS
+            rows = slice(max(0, start - _COLUMN_ROWS), stop + _COLUMN_ROWS)
+            values = significance(rows, column) - np.median(sky[blocks, column])
+            half = 0.5 * np.median(level[blocks, column] - sky[blocks, column])
+            smooth = median_filter(np.nan_to_num(values, nan=2.0 * half), 15, mode="nearest")
+            pieces, _ = label(smooth * np.sign(half) > abs(half))
+            core = pieces[start - rows.start : stop - rows.start]
+            inside = np.flatnonzero(np.isin(pieces, np.unique(core[core > 0])))
+            if inside.size:
+                bad[rows.start + inside[0] : rows.start + inside[-1] + 1, column] = True
+    return bad & ~masked
 
 
 def detect_non_illuminated(shape, header):

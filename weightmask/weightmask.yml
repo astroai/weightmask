@@ -27,6 +27,10 @@ no_data:
   zero_sky_sigma: 5.0           # pixels at exactly 0 are NO_DATA when the sky is this many robust
                                 # sigma above 0 (dead columns an archive blanked); 0 disables it
 
+bad_columns:
+  sigma: 5.0                    # sky RMS; one or two columns that stand this far above or below the
+                                # sky over 128 rows or more, too sharply for light, are BAD; 0 disables
+
 saturation:
   keyword: ["SATURATE", "SATUR", "SATURAT"]  # header advisory (first present); used if the clump fails the guard
   effective_full_scale: 65535.0  # ADU; 16-bit ceiling used as a histogram bound

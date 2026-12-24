@@ -37,6 +37,16 @@ In a sky-subtracted or very faint frame 0 is an ordinary value, so the rule appl
 only when the median of the other pixels is at least `no_data.zero_sky_sigma` (5)
 times their robust scatter. 0 switches it off.
 
+A column can also hold a wrong level that the archive does not mark. In MegaCam
+exposure 2501491p, over 100 columns, most of them beside a blanked one, hold twice the
+sky for up to 4,600 rows. `detect_bad_columns` compares the median of every column with
+the columns up to 12 pixels away, in blocks of 64 rows. One or two columns that stand
+`bad_columns.sigma` (5) sky RMS or more above or below them over two blocks in a row are
+`BAD`, with or without a flat, when the columns beside them hold less than a tenth of
+that offset. A star arm or a trail along the columns is at least as wide as the seeing,
+so its edges are not that sharp. The image must be divided by its flat, as everywhere
+in the pipeline: a raw frame shows the response of each column. 0 switches it off.
+
 These extra `BAD` sources run in the CLI/MEF path (`process_all_hdus`), not in
 single-array `process_image`:
 
@@ -49,7 +59,7 @@ single-array `process_image`:
   calibrated per-amplifier or local baseline.
 - `--badpix_mask`: keep-map (`0` = bad, `1` = good).
 
-**Config.** `flat_masking`, `dark_masking`, `no_data`.
+**Config.** `flat_masking`, `dark_masking`, `no_data`, `bad_columns`.
 
 ## Saturation and bleed (`SAT`)
 

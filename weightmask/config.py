@@ -223,6 +223,7 @@ CONFIG_SCHEMA = {
     },
     "dark_masking": {"hot_sigma": _POSITIVE},
     "no_data": {"zero_sky_sigma": _number(0)},
+    "bad_columns": {"sigma": _number(0)},
     "saturation": {
         "keyword": _KEYWORDS,
         "effective_full_scale": _number(0, exclusive_minimum=True, nullable=True),

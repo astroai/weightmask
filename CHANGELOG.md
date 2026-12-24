@@ -75,6 +75,11 @@ with known truth; the new defaults have not been qualified on real frames yet.
   was about 20 ADU too low and 17,317 good pixels got no weight. The rule applies
   when the sky is at least `no_data.zero_sky_sigma` (new, 5) times its scatter above
   0, so sky-subtracted frames are left alone.
+- Columns that hold a wrong level in the image alone are `BAD` now. In MegaCam exposure
+  2501491p, over 100 columns hold twice the sky, most beside a blanked one. They got
+  `STREAK` together with the good pixels beside them, or passed for good sky. The new
+  `bad_columns.sigma` (5 sky RMS, 0 disables) applies to one or two columns that differ
+  sharply from their neighbours over 128 rows or more.
 - Good pixels beside a dead column are no longer taken for cosmic rays when the
   column is not masked as `BAD`, for instance without a flat.
 - L.A.Cosmic gets the saturation level in electrons, as it expects, and not in ADU.

@@ -9,7 +9,7 @@ from scipy.ndimage import gaussian_filter, map_coordinates
 
 from . import MASK_DTYPE, QUALITY_BITS
 from .background import estimate_background, sky_to_mesh
-from .bad import compute_flat_bad_mask, detect_blanked_pixels, detect_non_illuminated
+from .bad import compute_flat_bad_mask, detect_bad_columns, detect_blanked_pixels, detect_non_illuminated
 from .config import resolve_config
 from .cosmics import detect_cosmic_rays
 from .objects import detect_objects
@@ -245,6 +245,8 @@ def process_image(
     print("  Calculating preliminary background RMS...")
     with _timed(timings, "background_prelim"):
         prelim_bkg_map, prelim_bkg_rms = estimate_background(sci_data_full, interim_mask_bool, sep_bg_cfg)
+    if prelim_bkg_map is None:
+        raise RuntimeError("background estimation failed")
 
     # --- 1.5 Bleed Trail (Blooming) Masking ---
     with _timed(timings, "bleed"):
@@ -256,6 +258,17 @@ def process_image(
             final_mask_int[new_bleed_pixels] |= QUALITY_BITS["SAT"]
             interim_mask_bool |= new_bleed_pixels
             print(f"      Added {np.count_nonzero(new_bleed_pixels)} bleed trail pixels.")
+
+    # --- 1.6 Bad Columns That Only the Sky Shows ---
+    with _timed(timings, "bad_columns"):
+        bad_columns = detect_bad_columns(
+            sci_data_full - prelim_bkg_map, prelim_bkg_rms, interim_mask_bool, config["bad_columns"]
+        )
+    if np.any(bad_columns):
+        print(f"      Masked {np.count_nonzero(bad_columns)} pixels of bad columns.")
+        bad_mask = bad_mask | bad_columns
+        final_mask_int[bad_columns] |= QUALITY_BITS["BAD"]
+        interim_mask_bool |= bad_columns
 
     # --- 2. First-Pass Cosmic Ray Detection ---
     print("  (2/7) Running first-pass Cosmic Ray detection...")
