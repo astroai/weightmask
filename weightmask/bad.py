@@ -2,12 +2,12 @@ import hashlib
 import json
 import os
 import re
-import warnings
 
 import numpy as np
 from scipy.ndimage import uniform_filter
 
 from .config import section_config
+from .utils import nan_reduce
 
 
 def global_median(flat_data):
@@ -107,9 +107,9 @@ def _detect_bad_columns_derivative(flat_data, config, global_med):
     # but a partially bad column will just cause a sharp jump.
     # We take the derivative across columns (axis 1) of the column medians.
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", category=RuntimeWarning)
-        column_medians = np.array([np.nanmedian(flat_data[:, column]) for column in range(flat_data.shape[1])])
+    column_medians = np.array(
+        [nan_reduce(np.nanmedian, flat_data[:, column : column + 1], axis=0)[0] for column in range(flat_data.shape[1])]
+    )
 
     # Mask entirely NaN/Inf columns immediately
     invalid_cols = ~np.isfinite(column_medians)

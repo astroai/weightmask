@@ -1,12 +1,10 @@
-import warnings
-
 import numpy as np
 from astropy.stats import mad_std
 from scipy.stats import iqr, linregress
 
 from .bad import parse_section
 from .config import section_config
-from .utils import rms_valid_mask
+from .utils import nan_reduce, rms_valid_mask
 
 # Cards that give each amplifier's pixels, with A or B appended.
 _SECTION_CARDS = ("DETSEC", "DATASEC", "AMPSEC")
@@ -233,13 +231,11 @@ def level_amplifiers(sensitivity, sections, bad_mask=None):
         columns = slice(max(c0, left[2]), max(min(c1, right[3]), left[2]))
         values = view[rows, columns]
         usable = np.isfinite(values) & (values > 0) & ~bad[rows, columns]
-        return np.nanmedian(np.where(usable, values, np.nan), axis=1)
+        return nan_reduce(np.nanmedian, np.where(usable, values, np.nan), axis=1)
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", category=RuntimeWarning)  # rows without a usable pixel
-        before = strip(left[3] - _SEAM_GAP - _SEAM_WIDTH, left[3] - _SEAM_GAP)
-        after = strip(right[2] + _SEAM_GAP, right[2] + _SEAM_GAP + _SEAM_WIDTH)
-        step = np.nanmedian(before / after)
+    before = strip(left[3] - _SEAM_GAP - _SEAM_WIDTH, left[3] - _SEAM_GAP)
+    after = strip(right[2] + _SEAM_GAP, right[2] + _SEAM_GAP + _SEAM_WIDTH)
+    step = nan_reduce(np.nanmedian, (before / after)[:, None], axis=0)[0]
     if not 1 / _MAX_STEP < step < _MAX_STEP:  # also NaN, without a usable pixel
         print(f"    WARNING: a step of {step:.3g} between the two amplifiers is not a ratio of gains; left in.")
         return leveled

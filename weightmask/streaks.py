@@ -1,5 +1,5 @@
 import time
-import warnings
+from functools import partial
 from typing import NamedTuple
 
 import numpy as np
@@ -11,7 +11,7 @@ from skimage.morphology import dilation, disk
 from skimage.transform import hough_line, hough_line_peaks
 
 from .config import section_config
-from .utils import rms_or_robust, rms_valid_mask, robust_rms
+from .utils import nan_reduce, rms_or_robust, rms_valid_mask, robust_rms
 
 
 class StreakDetection(NamedTuple):
@@ -178,9 +178,7 @@ def _strip_background(sampled, sideband):
         bg_std = np.nanstd(sampled)
     if not np.isfinite(bg_std) or bg_std <= 1e-6:
         bg_std = 1e-3
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", category=RuntimeWarning)
-        row_bg = np.nanmedian(background_pixels, axis=1)
+    row_bg = nan_reduce(np.nanmedian, background_pixels, axis=1)
     row_bg = np.where(np.isfinite(row_bg), row_bg, bg_med)
     return background_pixels, bg_med, bg_std, row_bg
 
@@ -518,13 +516,9 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
         what says whether the feature is narrow, and the same for a faint trail
         and a bright one.
         """
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", category=RuntimeWarning)
-            profile = np.nanpercentile(centered, profile_percentile, axis=0)
+        profile = nan_reduce(partial(np.nanpercentile, q=profile_percentile), centered, axis=0)
         hot = inside & np.isfinite(centered) & (centered > profile_sigma * bg_std)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", category=RuntimeWarning)
-            col_hit = np.nanmean(hot, axis=0)
+        col_hit = hot.mean(axis=0) if len(hot) else np.zeros(hot.shape[1])
         sup = np.isfinite(profile) & (profile > profile_sigma * bg_std)
         sup &= np.isfinite(col_hit) & (col_hit >= min_col_hit_fraction)
         sup = _largest_near_center(sup)
