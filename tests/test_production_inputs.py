@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+from scipy.ndimage import gaussian_filter
 
 import weightmask.process as proc
 from benchmarks.production_inputs import capture_detector_calls, capture_detector_inputs, streak_config
@@ -170,22 +171,31 @@ class TestCaptureMatchesProduction(unittest.TestCase):
         np.testing.assert_array_equal(rms_det[~support], rms[~support])
         self.assertTrue(np.all(np.isfinite(rms_det[support])))
 
-    def test_detection_view_uses_effective_mesh_box_as_sigma(self):
-        sky = np.full(SHAPE, 12.0, dtype=np.float32)
-        rms = np.full(SHAPE, 2.0, dtype=np.float32)
-        support = np.zeros(SHAPE, dtype=bool)
-        support[58:62, 20:100] = True
-        sigmas = []
-        original = proc.gaussian_filter
+    def test_detection_view_is_a_gaussian_fill_with_the_effective_mesh_box_as_sigma(self):
+        rows, columns = np.mgrid[:300, :260]
+        sky = (1000.0 + 0.1 * rows + 6.0 * np.sin(columns / 40.0)).astype(np.float32)
+        rms = (20.0 + 0.02 * columns).astype(np.float32)
+        support = np.zeros(sky.shape, dtype=bool)
+        support[140:150, 20:200] = True
+        support[290:, :50] = True
+        sky[200:205] = np.nan
+        rms[143] = np.inf
 
-        def record(array, sigma, **kwargs):
-            sigmas.append(float(sigma))
-            return original(array, sigma=sigma, **kwargs)
+        def reference(values, known, sigma):
+            weights = gaussian_filter(known.astype(np.float64), sigma, mode="nearest")
+            return gaussian_filter(np.where(known, values, 0.0).astype(np.float64), sigma, mode="nearest") / weights
 
-        with patch.object(proc, "gaussian_filter", side_effect=record):
-            _detection_background_views(sky, rms, support, 32)
-        self.assertTrue(sigmas)
-        self.assertTrue(all(sigma == 32.0 for sigma in sigmas))
+        for box in (8, 40, 70):
+            with self.subTest(box=box):
+                sky_det, rms_det = _detection_background_views(sky, rms, support, box)
+                outside = ~support & np.isfinite(sky)
+                expected = reference(sky, outside, box)
+                np.testing.assert_allclose(sky_det[support], expected[support], atol=0.2)  # 1% of the RMS
+                np.testing.assert_array_equal(sky_det[~support], sky[~support])
+                unknown = support & ~np.isfinite(rms)
+                expected = reference(rms, outside & np.isfinite(rms), box)
+                np.testing.assert_allclose(rms_det[unknown], expected[unknown], rtol=1e-3)
+                np.testing.assert_array_equal(rms_det[~unknown], rms[~unknown])
 
     def test_calibration_views_are_insensitive_to_candidate_science_values(self):
         sky = np.full(SHAPE, 12.0, dtype=np.float32)

@@ -5,7 +5,7 @@ import re
 import warnings
 
 import numpy as np
-from scipy.ndimage import median_filter
+from scipy.ndimage import uniform_filter
 
 from .config import section_config
 
@@ -32,22 +32,61 @@ def global_median(flat_data):
     return global_med
 
 
+def _median_at(values, pixels, size):
+    """``median_filter(values, size)`` at the ``(rows, columns)`` in ``pixels`` only."""
+    before = size // 2
+    padded = np.pad(values, (before, size - 1 - before), mode="symmetric")
+    windows = np.lib.stride_tricks.sliding_window_view(padded, (size, size))
+    rank = size * size // 2
+    medians = np.empty(pixels[0].size, dtype=values.dtype)
+    for start in range(0, medians.size, 16384):
+        chunk = slice(start, start + 16384)
+        samples = windows[pixels[0][chunk], pixels[1][chunk]].reshape(-1, size * size)
+        medians[chunk] = np.partition(samples, rank, axis=1)[:, rank]
+    return medians
+
+
+def _median_ratio_outliers(flat, clean, known_bad, size, low, high):
+    """Pixels whose ratio to the local median of ``clean`` is outside ``(low, high)``.
+
+    The same mask as dividing by ``median_filter(clean, size)``, at a fraction of
+    its cost: two box counts prove, almost everywhere, that the local median lies
+    within 25% of the array's own level, and a pixel well inside the thresholds for
+    every median in that range needs no exact one. Only the others get it.
+    """
+    positive = clean[::7, ::7]
+    positive = positive[positive > 0]
+    level = float(np.median(positive)) if positive.size else 1.0
+    lower, upper = 0.8 * level, 1.25 * level
+    # The median has ``size**2 // 2`` samples before it; half a sample of slack
+    # absorbs the rounding of the running mean.
+    split = (size * size // 2 + 0.5) / (size * size)
+    bracketed = uniform_filter((clean <= lower).astype(np.float32), size) < split
+    bracketed &= uniform_filter((clean < upper).astype(np.float32), size) > split
+    margin = 1e-4
+    clear = bracketed & (flat > low * upper * (1 + margin)) & (flat < high * lower * (1 - margin))
+    outliers = ~(clear | known_bad)
+    pixels = np.nonzero(outliers)
+    medians = _median_at(clean, pixels, size)
+    medians[medians <= 0] = 1e-6
+    with np.errstate(divide="ignore"):  # an integer flat cannot hold the 1e-6 floor
+        ratio = flat[pixels] / medians
+    outliers[pixels] = (ratio <= low) | (ratio >= high)
+    return outliers
+
+
 def _detect_bad_pixels_local(flat_data, config, global_med):
     """Detect bad pixels via local median deviation."""
     print("  Detecting bad pixels via local median deviation...")
     local_low_thresh = config["local_low_thresh"]
     local_high_thresh = config["local_high_thresh"]
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", category=RuntimeWarning)
-        # Smoothed flat as the illumination model; non-finite pixels take the
-        # global median so they do not corrupt the filter.
-        clean_flat = flat_data.copy()
-        clean_flat[~np.isfinite(clean_flat)] = global_med
-        smoothed_flat = median_filter(clean_flat, size=config["local_filter_size"])
-        smoothed_flat[smoothed_flat <= 0] = 1e-6
-        ratio = flat_data / smoothed_flat
-    pixel_mask_bool = (
-        (ratio <= local_low_thresh) | (ratio >= local_high_thresh) | (flat_data <= 0) | (~np.isfinite(flat_data))
+    finite = np.isfinite(flat_data)
+    pixel_mask_bool = ~finite | (flat_data <= 0)
+    # The local median is the illumination model. Non-finite pixels take the
+    # global median so they do not corrupt it.
+    clean_flat = np.where(finite, flat_data, np.asarray(global_med, dtype=flat_data.dtype))
+    pixel_mask_bool |= _median_ratio_outliers(
+        flat_data, clean_flat, pixel_mask_bool, config["local_filter_size"], local_low_thresh, local_high_thresh
     )
     print(
         f"    Found {np.count_nonzero(pixel_mask_bool)} bad pixels (Ratio < {local_low_thresh:.2f} or > {local_high_thresh:.2f})."

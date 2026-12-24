@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from typing import Optional, Tuple
 
 import numpy as np
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import gaussian_filter, map_coordinates
 
 from . import MASK_DTYPE, QUALITY_BITS
 from .background import estimate_background, sky_to_mesh
@@ -71,32 +71,43 @@ def _first_present_keyword(header, key_cfg):
     return next((key for key, _value in _header_candidates(header, key_cfg)), None)
 
 
+def _fill_from_surroundings(values, known, target, sigma):
+    """``values`` with each ``target`` pixel replaced by the Gaussian-weighted mean of the ``known`` ones.
+
+    The kernel is a mesh box wide, so sums over blocks of ``sigma / 16`` pixels
+    carry it to well under 1% of the sky's own variation, without a full-frame
+    smoothing. A pixel no known one reaches keeps its value.
+    """
+    filled = np.array(values, copy=True)
+    step = max(1, int(sigma // 16))
+    rows, cols = (np.arange(0, size, step) for size in values.shape)
+
+    def smooth(plane):
+        blocks = np.add.reduceat(np.add.reduceat(plane, rows, axis=0, dtype=np.float64), cols, axis=1)
+        return gaussian_filter(blocks, sigma=sigma / step, mode="nearest")
+
+    pixels = np.nonzero(target)
+    at = [(index + 0.5) / step - 0.5 for index in pixels]
+    weights = map_coordinates(smooth(known), at, order=1, mode="nearest") / step**2
+    totals = map_coordinates(smooth(np.where(known, values, 0.0)), at, order=1, mode="nearest") / step**2
+    reached = weights > 1e-6
+    filled[tuple(index[reached] for index in pixels)] = totals[reached] / weights[reached]
+    return filled
+
+
 def _detection_background_views(sky_cal, rms_cal, candidate_mask, mesh_box):
     """Build detector-only sky/RMS views from calibrated maps."""
-    sky_det = np.array(sky_cal, copy=True)
-    rms_det = np.array(rms_cal, copy=True)
     support = np.asarray(candidate_mask, dtype=bool)
     if not np.any(support):
-        return sky_det, rms_det
+        return np.array(sky_cal, copy=True), np.array(rms_cal, copy=True)
     sigma = max(float(mesh_box), 1.0)
-    outside = (~support) & np.isfinite(sky_cal)
-    weights = gaussian_filter(outside.astype(np.float32), sigma=sigma, mode="nearest")
-    values = gaussian_filter(np.where(outside, sky_cal, 0.0).astype(np.float32), sigma=sigma, mode="nearest")
-    valid_weights = weights > 1e-6
-    interpolated = np.divide(values, weights, out=np.array(sky_cal, copy=True), where=valid_weights)
-    sky_det[support] = interpolated[support]
-    invalid_rms = support & (~np.isfinite(rms_cal) | (rms_cal <= 0))
-    if np.any(invalid_rms):
-        rms_outside = outside & np.isfinite(rms_cal) & (rms_cal > 0)
-        rms_weights = gaussian_filter(rms_outside.astype(np.float32), sigma=sigma, mode="nearest")
-        rms_values = gaussian_filter(
-            np.where(rms_outside, rms_cal, 0.0).astype(np.float32), sigma=sigma, mode="nearest"
-        )
-        rms_interpolated = np.divide(
-            rms_values, rms_weights, out=np.array(rms_cal, copy=True), where=rms_weights > 1e-6
-        )
-        rms_det[invalid_rms] = rms_interpolated[invalid_rms]
-    return sky_det, rms_det
+    outside = ~support & np.isfinite(sky_cal)
+    sky_det = _fill_from_surroundings(sky_cal, outside, support, sigma)
+    measured = np.isfinite(rms_cal) & (rms_cal > 0)
+    invalid_rms = support & ~measured
+    if not np.any(invalid_rms):
+        return sky_det, np.array(rms_cal, copy=True)
+    return sky_det, _fill_from_surroundings(rms_cal, outside & measured, invalid_rms, sigma)
 
 
 def _header_lookup(header, key_cfg, default):
@@ -342,8 +353,7 @@ def process_image(
     print("  (6/7) Detecting streaks...")
     with _timed(timings, "streaks"):
         if streak_cfg["enable"]:
-            sky_det = np.array(sky_map, copy=True)
-            rms_det = np.array(final_bkg_rms_map, copy=True)
+            sky_det, rms_det = sky_map, final_bkg_rms_map
             effective_box = bg_diag.get("box_size")
             if handoff_enabled and effective_box is not None:
                 sky_det, rms_det = _detection_background_views(

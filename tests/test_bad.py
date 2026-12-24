@@ -5,10 +5,10 @@ from unittest.mock import patch
 
 import fitsio
 import numpy as np
-from scipy.ndimage import median_filter
+from scipy.ndimage import median_filter, uniform_filter
 
 from weightmask import QUALITY_BITS
-from weightmask.bad import compute_flat_bad_mask, detect_dark_hot_pixels
+from weightmask.bad import _detect_bad_pixels_local, compute_flat_bad_mask, detect_dark_hot_pixels
 from weightmask.config import default_config
 from weightmask.mef import process_all_hdus
 from weightmask.process import process_image
@@ -163,15 +163,37 @@ class TestBadPixels(unittest.TestCase):
 
         def recording_filter(values, *args, **kwargs):
             shapes.append(values.shape)
-            return median_filter(values, *args, **kwargs)
+            return uniform_filter(values, *args, **kwargs)
 
         flat = np.ones((48, 48), dtype=np.float32)
         config = {"local_filter_size": 5, "col_enable": False}
-        with patch("weightmask.bad.median_filter", side_effect=recording_filter):
+        with patch("weightmask.bad.uniform_filter", side_effect=recording_filter):
             compute_flat_bad_mask(flat, config, tile_size=16)
 
         self.assertIn((20, 20), shapes)
         self.assertTrue(all(height <= 20 and width <= 20 for height, width in shapes))
+
+    def test_local_ratio_mask_equals_the_full_median_filter(self):
+        rng = np.random.default_rng(5)
+        for size in (1, 4, 15):
+            for scatter in (0.01, 0.4):
+                flat = rng.normal(1.0, scatter, (60, 83)) * np.linspace(0.4, 1.6, 83)
+                defects = rng.random(flat.shape)
+                flat[defects < 0.03] *= 0.45
+                flat[(defects > 0.03) & (defects < 0.05)] *= 2.2
+                flat[(defects > 0.05) & (defects < 0.06)] = 0.0
+                flat[(defects > 0.06) & (defects < 0.07)] = np.nan
+                flat[:, 20:30] = 0.0
+                flat = flat.astype(np.float32)
+                level = float(np.nanmedian(flat))
+                local = median_filter(np.where(np.isfinite(flat), flat, np.float32(level)), size=size)
+                local[local <= 0] = 1e-6
+                ratio = flat / local
+                expected = ~np.isfinite(flat) | (flat <= 0) | (ratio <= 0.5) | (ratio >= 2.0)
+                config = {"local_filter_size": size, "local_low_thresh": 0.5, "local_high_thresh": 2.0}
+
+                with self.subTest(size=size, scatter=scatter):
+                    np.testing.assert_array_equal(_detect_bad_pixels_local(flat, config, level), expected)
 
     def test_tiled_mask_allocates_only_one_full_hdu_boolean_array(self):
         flat = np.ones((48, 64), dtype=np.float32)

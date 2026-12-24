@@ -322,9 +322,11 @@ def _rejected(shape, reason, support_width=0, row_hit_fraction=0.0, mask_pixels=
     }
 
 
-def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask=None):
-    """Refine a Hough candidate by fitting a trail-aligned strip mask."""
-    if bkg_rms_map is not None:
+def _significance_image(data_sub, bkg_rms_map, existing_mask):
+    """``data_sub`` in units of its background RMS, NaN where that says nothing."""
+    if bkg_rms_map is None:
+        image = data_sub
+    else:
         # Detection threshold: where the background RMS is unknown (the ``inf``
         # sentinel from ``estimate_background``) there is no significance to
         # assert, so those pixels are made inert exactly like existing-mask
@@ -332,11 +334,18 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
         # an unmeasurable region manufacture strip support.
         valid_rms = rms_valid_mask(bkg_rms_map)
         usable_rms = np.where(valid_rms, bkg_rms_map, 1.0)
-        detect_img = np.where(valid_rms, data_sub / np.where(usable_rms > 0, usable_rms, 1.0), np.nan)
-    else:
-        detect_img = data_sub
-    if existing_mask is not None:
-        detect_img = np.where(existing_mask, np.nan, detect_img)
+        image = np.where(valid_rms, data_sub / np.where(usable_rms > 0, usable_rms, 1.0), np.nan)
+    return image if existing_mask is None else np.where(existing_mask, np.nan, image)
+
+
+def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask=None, detect_img=None):
+    """Refine a Hough candidate by fitting a trail-aligned strip mask.
+
+    ``detect_img`` is ``_significance_image`` of the first two arguments and
+    ``existing_mask``; a caller with many candidates builds it once.
+    """
+    if detect_img is None:
+        detect_img = _significance_image(data_sub, bkg_rms_map, existing_mask)
 
     strip_length = mask_cfg["strip_length"]
     strip_width = mask_cfg["strip_width"]
@@ -505,7 +514,7 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
         xx = np.clip(np.rint(strip["x_coords"][:, support_cols]).astype(int), 0, data_sub.shape[1] - 1)
         known = np.isfinite(data_sub[yy, xx]) & strip["inside"][:, support_cols]
         if bkg_rms_map is not None:
-            known &= valid_rms[yy, xx]
+            known &= rms_valid_mask(bkg_rms_map[yy, xx])
         occluded = np.all(existing_mask[yy, xx] & known, axis=1)
         ends = np.flatnonzero(row_hits)
         occluded[: ends[0]] = False
@@ -649,6 +658,7 @@ def _detect_streaks_houghpeaks(data_sub, bkg_rms_map, existing_mask, config, pre
     if existing_mask is not None:
         bex = existing_mask[: bh * bfac, : bw * bfac].reshape(bh, bfac, bw, bfac).any(axis=(1, 3))
         snr = np.where(bex, 0.0, snr)
+    detect_img = _significance_image(data_sub, bkg_rms_map, existing_mask)
     streak_mask = np.zeros(data_sub.shape, dtype=bool)
     accepted = []
     used = []
@@ -684,7 +694,7 @@ def _detect_streaks_houghpeaks(data_sub, bkg_rms_map, existing_mask, config, pre
             if candidate is None:
                 continue
             refined, refine_info = _refine_trail_mask(
-                data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask=existing_mask
+                data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask=existing_mask, detect_img=detect_img
             )
             conf = _score_candidate(candidate, refined, refine_info, existing_mask)
             if np.count_nonzero(refined) >= min_refined_mask_pixels and conf >= confidence_threshold:
@@ -787,11 +797,12 @@ def _detect_streaks_contours(data_sub, bkg_rms_map, existing_mask, config):
     print("--> Contour-morphology candidate search...")
     candidates = _contour_candidates(data_sub, existing_mask, bkg_rms_map, config)
     print(f"    Contour stage proposed {len(candidates)} candidate(s).")
+    detect_img = _significance_image(data_sub, bkg_rms_map, existing_mask) if candidates else None
     streak_mask = np.zeros(data_sub.shape, dtype=bool)
     accepted = []
     for candidate in candidates:
         refined, refine_info = _refine_trail_mask(
-            data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask=existing_mask
+            data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask=existing_mask, detect_img=detect_img
         )
         conf = _score_candidate(candidate, refined, refine_info, existing_mask)
         if np.count_nonzero(refined) >= min_refined_mask_pixels and conf >= confidence_threshold:
@@ -840,8 +851,9 @@ def _detect_trails_sparse_ransac(data_sub, bkg_rms_map, existing_mask, config):
     # ponytail: each rejected model consumes at least min_inliers pixels;
     # without the bounds below a crowded field drains that budget one 1000-trial
     # fit at a time.
+    coords = np.argwhere(residual_mask)
     while trail_idx < max_trails:
-        coords = np.argwhere(residual_mask)
+        coords = coords[residual_mask[coords[:, 0], coords[:, 1]]]
         if len(coords) < min_inliers:
             break
 
@@ -1212,12 +1224,14 @@ def _gate_mask_by_profile(mask, max_half_width=6.0, min_pixels=24):
     components = _label_components(mask)
     if components is None:
         return np.zeros(np.shape(mask), dtype=bool)
-    labeled, n_components, _sizes = components
+    labeled, _n_components, sizes = components
     out = np.zeros(labeled.shape, dtype=bool)
-    for index in range(1, n_components + 1):
-        ys, xs = np.nonzero(labeled == index)
-        if ys.size < int(min_pixels):
+    all_ys, all_xs = np.nonzero(labeled)
+    order = np.argsort(labeled[all_ys, all_xs], kind="stable")
+    for pixels in np.split(order, np.cumsum(sizes[1:-1])):
+        if pixels.size < int(min_pixels):
             continue
+        ys, xs = all_ys[pixels], all_xs[pixels]
         y = ys.astype(np.float64)
         x = xs.astype(np.float64)
         yc = y - y.mean()
