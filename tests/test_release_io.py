@@ -748,6 +748,49 @@ def test_compressed_writer_tracks_real_image_position(tmp_path):
         assert np.array_equal(handle[writer.positions[0]].read(), image)
 
 
+@pytest.mark.parametrize("map_format", ["weight", "confidence"])
+def test_compression_changes_no_pixel_of_the_products(tmp_path, map_format):
+    rng = np.random.default_rng(4)
+    source = tmp_path / "science.fits.fz"
+    with fitsio.FITS(str(source), "rw", clobber=True) as handle:
+        for number in (1, 2, 3):
+            image = rng.normal(1000.0 * number, 5.0, (128, 160)).astype(np.float32)
+            image[40:60, 70] = 60_000.0
+            image[90:95, 20:30] = np.nan
+            handle.write(image, compress="GZIP_2", qlevel=0, header={"CCDNAME": f"C{number}"})
+    products = {}
+    for compress in (False, True):
+        folder = tmp_path / str(compress)
+        folder.mkdir()
+        config = folder / "run.yml"
+        config.write_text(
+            f"sep_background: {{box_size: 32}}\nconfidence_params: {{normalize_scope: per_exposure}}\n"
+            f"output_params: {{output_map_format: {map_format}, sky_format: mesh, compress: {str(compress).lower()}}}\n"
+        )
+        arguments = [str(source), "--config", str(config), "-o", str(folder / "map.fits")]
+        for name in ("mask", "invvar", "sky"):
+            arguments += [f"--output_{name}", str(folder / f"{name}.fits")]
+        assert run_pipeline(arguments) == 0
+        assert sorted(path.name for path in folder.iterdir()) == [
+            "invvar.fits",
+            "map.fits",
+            "mask.fits",
+            "run.yml",
+            "sky.fits",
+        ]
+        for name in ("map", "mask", "invvar", "sky"):
+            with fitsio.FITS(str(folder / f"{name}.fits")) as handle:
+                images = [item for item in handle if item.get_info()["ndims"] == 2]
+                assert len(images) == 3 and all(item.is_compressed() == compress for item in images)
+                products[name, compress] = [item.read() for item in images]
+            with fits.open(folder / f"{name}.fits") as handle:
+                seen = [item.data for item in handle if item.data is not None]
+            assert all(np.array_equal(a, b) for a, b in zip(seen, products[name, compress], strict=True))
+    for name in ("map", "mask", "invvar", "sky"):
+        assert all(np.array_equal(a, b) for a, b in zip(products[name, False], products[name, True], strict=True)), name
+    assert products["map", True][0][92, 25] == 0.0
+
+
 @pytest.mark.parametrize("output_format", ["weight", "confidence"])
 @pytest.mark.parametrize("mask_dtype", [np.uint16, np.uint64])
 def test_chip_replica_restores_outputs_and_keeps_detected_exclusion(tmp_path, output_format, mask_dtype):
@@ -1075,7 +1118,7 @@ def test_exposure_confidence_matches_exact_pooled_percentile(tmp_path, populatio
     with fitsio.FITS(str(output)) as handle:
         for index, weight in enumerate(weights, 1):
             expected = np.clip(weight / normalization, 0, 1) * (100 if scale else 1)
-            assert np.allclose(handle[index].read(), expected, atol=0.01 if compress else 1e-6)
+            assert np.allclose(handle[index].read(), expected, atol=1e-6)
 
 
 def test_exposure_confidence_reads_each_hdu_once_for_sampling_and_once_for_writing(monkeypatch):
@@ -1113,6 +1156,7 @@ def test_exposure_confidence_reads_each_hdu_once_for_sampling_and_once_for_writi
         "Writer",
         (),
         {
+            "compress": False,
             "positions": {9: 1, 4: 2},
             "identities": {9: "MAP_CCD-A", 4: "MAP_CCD-B"},
             "dtype": np.dtype(np.float32),
@@ -1211,6 +1255,7 @@ def test_exposure_confidence_is_invariant_to_reordered_hdus_above_cap():
             "Writer",
             (),
             {
+                "compress": False,
                 "positions": {hdu_index: position for hdu_index, position in enumerate(hdus, 1)},
                 "identities": {hdu_index: identity for hdu_index, identity in enumerate(order, 1)},
                 "dtype": np.dtype(np.float32),
@@ -1248,6 +1293,7 @@ def test_exposure_confidence_rejects_duplicate_hdu_identities_before_sampling(mo
         "Writer",
         (),
         {
+            "compress": False,
             "positions": {1: 1, 2: 2},
             "identities": {1: "MAP_DUPLICATE", 2: "MAP_DUPLICATE"},
             "dtype": np.dtype(np.float32),

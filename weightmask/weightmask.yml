@@ -305,5 +305,5 @@ output_params:
   mask_detected_in_weight: false # if true, DETECTED pixels also get zero weight
   mask_bitpix: 16                # FITS BITPIX for the mask (uint16; values 0–127 fit)
   ivar_bitpix: 32                # FITS BITPIX for ivar/weight/confidence/sky (float32)
-  compress: false                # Rice (.fits.fz); if true and -o omitted, default suffix is .weight.fits.fz
+  compress: false                # without loss (.fits.fz); if true and -o omitted, default suffix is .weight.fits.fz
   sky_format: full               # "full" map, or "mesh" for SKYMESH + weightmask-reconstruct-sky

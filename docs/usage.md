@@ -138,7 +138,9 @@ symbolic or hard links. FITS floating products support 32 or 64 bits;
 `ivar_bitpix: 16` is rejected because FITS has no float16 image type.
 
 Default primary path is `<input_base>.weight.fits` if `-o` is omitted, or
-`<input_base>.weight.fits.fz` when `output_params.compress` is true. When a
+`<input_base>.weight.fits.fz` when `output_params.compress` is true. Compression changes no
+pixel: masks are stored with `RICE_1`, and the other maps, which it would quantize, with
+`GZIP_2`. When a
 derived output option is omitted, `<primary_stem>` means the basename of the
 primary map with its final filename suffix removed. The derived filenames are:
 

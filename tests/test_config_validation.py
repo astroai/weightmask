@@ -290,6 +290,13 @@ class TestCrossFieldErrors(unittest.TestCase):
             [],
         )
 
+    def test_a_64_bit_mask_cannot_be_compressed(self):
+        errors = configuration_errors({"output_params": {"mask_bitpix": 64, "compress": True}})
+        self.assertEqual(len(errors), 1)
+        self.assertIn("cannot be compressed", errors[0])
+        for output in ({"mask_bitpix": 64}, {"mask_bitpix": 32, "compress": True}):
+            self.assertEqual(configuration_errors({"output_params": output}), [])
+
     def test_a_single_histogram_bound_is_not_a_conflict(self):
         self.assertEqual(configuration_errors({"saturation": {"histogram_params": {"hist_min_adu": 500}}}), [])
         self.assertEqual(

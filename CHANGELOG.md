@@ -152,6 +152,11 @@ five of them with their own flats and masks. Trails were identified by eye.
 - `--persistence` works with compressed exposures (`.fits.fz`), which it left out without a word,
   and the run warns when an HDU has too few other exposures to compare. In images of whole
   numbers it no longer takes many good columns for outliers.
+- `output_params.compress: true` keeps every pixel as it is. Weight, inverse variance and sky were
+  quantized, and most masked pixels came back as tiny values instead of 0, so that `weight > 0`
+  kept them. These maps are stored with GZIP_2 now, masks with Rice as before. The confidence of a
+  compressed exposure is normalized in a new file, in seconds instead of minutes, and
+  `mask_bitpix: 64` is refused with `compress: true` before the run, not after it.
 - A sky mesh (`output_params.sky_format: mesh`) can be written again. The check before the
   products are published refused every one. A raw frame with a step between its amplifiers
   gets the full map.

@@ -531,6 +531,10 @@ def _cross_field_errors(config):
         errors.append(
             "'saturation.histogram_params.hist_min_adu' must be < 'saturation.histogram_params.hist_max_adu'."
         )
+    if config["output_params"]["compress"] and config["output_params"]["mask_bitpix"] == 64:
+        errors.append(
+            "'output_params.mask_bitpix' of 64 cannot be compressed; use 32 or 'output_params.compress: false'."
+        )
     return errors
 
 
