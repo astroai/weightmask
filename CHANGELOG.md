@@ -16,11 +16,11 @@ five of them with their own flats and masks. Trails were identified by eye.
   the 30 CCDs that a satellite trail crosses there, `STREAK` covers 80% of the trail's
   length on average, against 4% with 0.3.0. (0.3.0 gave most of the rest `DETECTED`,
   which leaves the weight as it is.) On 46 other CCDs of theirs 2,768 pixels are flagged
-  wrongly, on the ghost of a very bright star; 0.3.0 flagged 57,150.
+  wrongly, on the ghost of a very bright star; 0.3.0 flagged 53,252.
 - `STREAK` is wrong on 6 of the 900 CCDs, 14,428 pixels in all: two CCDs with that ghost,
   one with the halo of a star off the chip, one between the spikes of two stars, and two
   of a frame with bad tracking, on which every star is a dash.
-- The scatter of the sky is within 5% of what the inverse variance predicts on 899 CCDs,
+- The scatter of the sky is within 6% of what the inverse variance predicts on 899 CCDs,
   and 8% below it on the last. No good pixel lost its weight to an invalid variance.
 
 ### Performance
