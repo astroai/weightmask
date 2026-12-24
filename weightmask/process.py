@@ -15,7 +15,13 @@ from .cosmics import detect_cosmic_rays
 from .objects import detect_objects
 from .satur import detect_saturated_pixels, grow_bleed_trails
 from .streaks import detect_streaks
-from .variance import amplifier_gain_map, amplifier_sections, calculate_inverse_variance, level_amplifiers
+from .variance import (
+    amplifier_gain_map,
+    amplifier_offsets,
+    amplifier_sections,
+    calculate_inverse_variance,
+    level_amplifiers,
+)
 from .weight import generate_weight_and_confidence
 
 
@@ -115,14 +121,24 @@ def _header_lookup(header, key_cfg, default):
     return next((value for _key, value in _header_candidates(header, key_cfg)), default)
 
 
+def _in_electrons(header):
+    """Whether ``BUNIT`` gives the pixels in electrons, or in electrons per second."""
+    unit = str(_header_lookup(header, "BUNIT", "")).split("/")[0].strip().lower()
+    return unit in ("electron", "electrons", "e-")
+
+
 def header_gain_read_noise(header, variance_cfg):
     """Gain (e-/ADU) and read noise (e-) from the header, else the configured defaults.
 
     ``variance_cfg`` is the resolved ``variance`` section. A present but
     unusable header value (non-numeric, non-finite, gain <= 0, read noise < 0)
-    falls back to the default with a warning.
+    falls back to the default with a warning. Pixels in electrons have a gain of 1,
+    whatever that of the detector was. So do electrons per second: the photon noise of
+    the sources is then overrated, which only makes the cosmic-ray search more careful there.
     """
     gain_raw = _header_lookup(header, variance_cfg["gain_keyword"], variance_cfg["default_gain"])
+    if _in_electrons(header):
+        gain_raw = 1.0
     rdnoise_raw = _header_lookup(header, variance_cfg["rdnoise_keyword"], variance_cfg["default_rdnoise"])
     try:
         gain = float(gain_raw)
@@ -240,6 +256,9 @@ def process_image(
 
     # --- Full Image Processing Steps ---
     interim_mask_bool = final_mask_int > 0
+    offsets = amplifier_offsets(sci_data_full, sci_hdr, interim_mask_bool)
+    if offsets is not None:
+        sci_data_full = sci_data_full - offsets
     sep_bg_cfg = config["sep_background"]
     # Calculate preliminary background RMS for CR and Bleed masking
     print("  Calculating preliminary background RMS...")
@@ -347,9 +366,11 @@ def process_image(
 
     # --- 5. Inverse Variance Map ---
     print("  (5/7) Calculating inverse variance map...")
-    gain_map = amplifier_gain_map(sci_hdr, sci_shape, gain)
+    gain_map = None if _in_electrons(sci_hdr) else amplifier_gain_map(sci_hdr, sci_shape, gain)
     if gain_map is not None:
         header_info["GAIN_SRC"] = "GAINA+GAINB"
+    elif _in_electrons(sci_hdr):
+        header_info["GAIN_SRC"] = "BUNIT"
     else:
         header_info["GAIN_SRC"] = _first_present_keyword(sci_hdr, variance_cfg["gain_keyword"])
     variance_flat, variance_gain = flat_data_full, gain if gain_map is None else gain_map
@@ -412,6 +433,8 @@ def process_image(
         )
 
     # Sky *output* product (internal sky_map above stays full-res for variance/streaks).
+    if offsets is not None:
+        sky_map = sky_map + offsets
     with _timed(timings, "sky_mesh"):
         sky_out, sky_cards = _format_sky_output(sky_map, config["output_params"], bg_diag.get("box_size"))
     header_info["sky_cards"] = sky_cards

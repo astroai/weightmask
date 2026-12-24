@@ -56,6 +56,18 @@ directory is not writable -- a read-only VOSpace flat, typically -- the run
 still succeeds but says so, because the bad-pixel mask of the flat is then
 computed again every time.
 
+### Raw frames, sky-subtracted frames and stacks
+
+The input should be detrended: bias, dark and flat applied. A raw frame runs, but shows
+its bad columns and the response of each pixel, and some of that can become `STREAK` or
+`DETECTED`. Its overscan is left out when the header has `DATASEC`. Otherwise cut it off
+first, or the good pixels beside it can become `STREAK`.
+
+The sky may be subtracted already. The masks and weights are then those of the frame with
+its sky, because the noise is measured. A stack, or a frame whose pipeline has removed the
+cosmic rays, can be run with `cosmic_ray: {niter: 0, faint_cr: {enable: false}}`. Pixel
+values must be linear in flux. A file with 3-D images has to be split into 2-D ones first.
+
 ### Persistence priors
 
 `--persistence` builds a per-CCD column/row prior from other exposures of the

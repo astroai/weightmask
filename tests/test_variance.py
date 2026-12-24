@@ -5,10 +5,12 @@ from unittest.mock import patch
 import numpy as np
 
 from weightmask.config import default_config
+from weightmask.process import header_gain_read_noise
 from weightmask.variance import (
     _calculate_empirical_noise_params,
     _calculate_inverse_variance_theoretical,
     _rescale_variance_robust,
+    _subtracted_sky,
     amplifier_gain_map,
     calculate_inverse_variance,
 )
@@ -52,6 +54,35 @@ class TestVariance(unittest.TestCase):
 
             # Check that values are positive
             self.assertTrue(np.all(inv_variance >= 0))
+
+    def test_a_subtracted_sky_still_counts_in_the_noise(self):
+        rng = np.random.default_rng(4)
+        flat = np.linspace(0.8, 1.2, 160000, dtype=np.float32).reshape(400, 400)
+        sky = np.full(flat.shape, 1000.0, dtype=np.float32) + 3.0 * np.sin(np.arange(400) / 30.0)
+        rms = np.sqrt(sky / (1.5 * flat) + (5.0 / (1.5 * flat)) ** 2).astype(np.float32)
+        frame = sky + rms * rng.standard_normal(flat.shape).astype(np.float32)
+        free = np.zeros(flat.shape, dtype=bool)
+
+        def inverse_variance(level):
+            return calculate_inverse_variance({}, sky - level, flat, rms, 1.5, 5.0, frame - level, free)
+
+        np.testing.assert_allclose(inverse_variance(1000.0), inverse_variance(0.0), rtol=0.02)
+
+    def test_a_dark_sky_is_not_taken_for_a_subtracted_one(self):
+        plane = np.ones((200, 200), dtype=np.float32)
+        for sky, noise in ((10.0, 1.0), (0.5, 1.02), (0.0, 1.1), (900.0, 3.0), (0.0, 0.0), (0.0, np.inf)):
+            with self.subTest(sky=sky, noise=noise):
+                rms = plane * np.float32(noise * np.sqrt(sky / 1.5 + (5.0 / 1.5) ** 2))
+                self.assertEqual(_subtracted_sky(sky * plane, plane, rms, 1.5, 5.0), 0.0)
+
+    def test_pixels_in_electrons_have_a_gain_of_one(self):
+        cfg = default_config()["variance"]
+        for unit in ("ELECTRONS", "electron", "ELECTRONS/S", "e-", " e-/s "):
+            with self.subTest(unit=unit):
+                self.assertEqual(header_gain_read_noise({"BUNIT": unit, "CCDGAIN": 2.0}, cfg)[0], 1.0)
+        for unit in ("ADU", "", None, 3, "Data Value"):
+            with self.subTest(unit=unit):
+                self.assertEqual(header_gain_read_noise({"BUNIT": unit, "GAIN": 6.1, "READNOI": 8.8}, cfg), (6.1, 8.8))
 
     def test__calculate_inverse_variance_theoretical_happy_path(self):
         """Test internal theoretical inverse variance logic with normal values."""

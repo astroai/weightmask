@@ -17,6 +17,42 @@ def _get_psf_peakiness(fwhm):
     return (kernel / kernel.sum())[1, 1]
 
 
+_TOUCHING = np.ones((3, 3), dtype=bool)
+
+# The bright peaks that show how sharp the stars are: their least SNR, how many stars there must be among
+# them, and the least share of stars. More cosmic rays than stars would spoil the measurement.
+_BRIGHT_PEAK_SIGMA, _MIN_STARS, _MIN_STAR_SHARE = 100.0, 20, 0.5
+# Below this FWHM in pixels (sigma 1) a star can be as sharp as a cosmic ray, and noise tips the balance.
+_UNDERSAMPLED_FWHM = 2.355
+
+
+def _fwhm_from_stars(sci_data, sky_map, bkg_rms_map, existing_mask):
+    """FWHM in pixels of a Gaussian as peaked as the sharpest tenth of the image's stars, or None if they are few.
+
+    A star has light on all four sides of its 5x5 pixels. A cosmic ray does not.
+    """
+    if sky_map is None or bkg_rms_map is None:
+        return None
+    sci_sub = sci_data - sky_map
+    bright = rms_valid_mask(bkg_rms_map) & (sci_sub > _BRIGHT_PEAK_SIGMA * bkg_rms_map)
+    rows, cols = np.nonzero(bright & ~binary_dilation(existing_mask, _TOUCHING, iterations=2))
+    inside = (rows > 1) & (rows < sci_sub.shape[0] - 2) & (cols > 1) & (cols < sci_sub.shape[1] - 2)
+    rows, cols = rows[inside], cols[inside]
+    step = np.arange(-2, 3)
+    stamps = sci_sub[rows[:, None, None] + step[:, None], cols[:, None, None] + step]
+    peaks = stamps[:, 2, 2] == stamps.max(axis=(1, 2), initial=0)
+    stamps = stamps[peaks]
+    least = 3.0 * np.sqrt(5) * bkg_rms_map[rows[peaks], cols[peaks]]
+    sides = (stamps[:, 0], stamps[:, 4], stamps[:, :, 0], stamps[:, :, 4])
+    stars = np.all([side.sum(axis=1) > least for side in sides], axis=0)
+    if np.count_nonzero(stars) < max(_MIN_STARS, _MIN_STAR_SHARE * stars.size):
+        return None
+    peakiness = np.percentile(stamps[stars, 2, 2] / stamps[stars, 1:4, 1:4].sum(axis=(1, 2)), 90)
+    # The inverse of _get_psf_peakiness.
+    neighbour = np.clip((peakiness**-0.5 - 1) / 2, 1e-9, 0.999)
+    return 2.355 * float(np.sqrt(-0.5 / np.log(neighbour)))
+
+
 # How far below the sky, in units of its RMS, a pixel is dead rather than noisy.
 _HOLE_SIGMA = 5.0
 
@@ -98,6 +134,10 @@ def _apply_psf_protection(crmask, sci_data, fwhm_guess, gain, read_noise, bkg_rm
         valid_rms = rms_valid_mask(bkg_rms_map)
         usable_rms = np.maximum(np.where(valid_rms, bkg_rms_map, 1.0), 1e-6)
         snr_map = np.where(valid_rms, sci_sub / usable_rms, 0.0)
+        if psf_fwhm < _UNDERSAMPLED_FWHM:
+            # Two standard deviations of the peakiness of a star at the limit.
+            noise = 2.0 * np.sqrt((1 - cr_thresh) ** 2 + 8 * cr_thresh**2)
+            cr_thresh = cr_thresh * (1.0 + noise / np.maximum(snr_map, 5.0))
         star_protection_mask = (peakiness < cr_thresh) & (snr_map > 5.0)
     else:
         star_protection_mask = (peakiness < cr_thresh) & (sci_sub > 5.0 * read_noise / max(float(gain), 1e-6))
@@ -113,9 +153,6 @@ def _apply_psf_protection(crmask, sci_data, fwhm_guess, gain, read_noise, bkg_rm
 def _axis_lengths(region):
     """Major/minor axis lengths of a region (skimage >= 0.26 spelling)."""
     return float(region.axis_major_length), float(region.axis_minor_length)
-
-
-_TOUCHING = np.ones((3, 3), dtype=bool)
 
 
 def _filter_components(
@@ -270,10 +307,17 @@ def detect_cosmic_rays(
         objlim = objlim * faint_cfg["objlim_boost"]
         print("    Single-pass CR mode: loose thresholds with the morphology gate.")
 
+    variance = None
+    if sky_map is not None and bkg_rms_map is not None:
+        # The measured noise of the sky and the photon noise of the sources. L.A.Cosmic would take both
+        # from the pixel values, which is wrong once the sky is subtracted.
+        variance = rms_or_robust(bkg_rms_map) ** 2 + (sci_data - sky_map) / gain
+
     def lacosmic(inmask, sigclip, objlim, niter):
         crmask, _ = detect_cosmics(
             sci_data,
             inmask=inmask,
+            invar=variance,
             satlevel=saturation_level * gain,  # astroscrappy compares it with electrons
             gain=gain,
             readnoise=read_noise,
@@ -289,6 +333,13 @@ def detect_cosmic_rays(
         )
         return np.ascontiguousarray(crmask, dtype=bool)
 
+    psf_fwhm = _fwhm_from_header(header, cfg["psf_fwhm_guess"])
+    if cfg["psf_aware"]:
+        psf_fwhm = min(psf_fwhm, _fwhm_from_stars(sci_data, sky_map, bkg_rms_map, existing_mask) or psf_fwhm)
+
+    def without_stars(mask):
+        return _apply_psf_protection(mask, sci_data, psf_fwhm, gain, read_noise, bkg_rms_map, sky_map)
+
     crmask = np.zeros(sci_data.shape, dtype=bool)
     if primary_niter > 0:
         try:
@@ -300,9 +351,7 @@ def detect_cosmic_rays(
                 crmask = _filter_faint_components(crmask, sci_data, bkg_rms_map, faint_cfg, sky_map=sky_map)
             else:
                 if cfg["psf_aware"]:
-                    crmask = _apply_psf_protection(
-                        crmask, sci_data, cfg["psf_fwhm_guess"], gain, read_noise, bkg_rms_map, sky_map, header
-                    )
+                    crmask = without_stars(crmask)
                 crmask = _filter_components(
                     crmask,
                     sci_data,
@@ -340,6 +389,8 @@ def detect_cosmic_rays(
                     objlim * faint_cfg["objlim_boost"],
                     faint_cfg["niter"],
                 )
+                if cfg["psf_aware"] and psf_fwhm < _UNDERSAMPLED_FWHM:
+                    faint_raw = without_stars(faint_raw)
                 faint_kept = _filter_faint_components(faint_raw, sci_data, bkg_rms_map, faint_cfg, sky_map=sky_map)
         except Exception as exc:
             raise StageFailure("cosmic_ray.faint", exc) from exc

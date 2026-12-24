@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from weightmask.config import configuration_errors, default_config
-from weightmask.cosmics import _get_psf_peakiness, detect_cosmic_rays
+from weightmask.cosmics import _fwhm_from_stars, _get_psf_peakiness, detect_cosmic_rays
 from weightmask.errors import StageFailure
 
 
@@ -116,6 +116,50 @@ class TestCosmics(unittest.TestCase):
 
         self.assertEqual(mask[61, 40:43].tolist(), [True, True, False])
         self.assertFalse(mask[80:100, 80:100].any())
+
+    def _sharp_stars(self, fwhm=1.7, size=512, number=900):
+        """A frame of stars that a pixel hardly resolves, with the photon noise of a gain of 1.6."""
+        rng = np.random.default_rng(5)
+        light = np.zeros((size, size))
+        yy, xx = np.mgrid[-4:5, -4:5]
+        for y, x, peak in zip(*rng.uniform(8, size - 8, (2, number)), 10 ** rng.uniform(2.3, 4.6, number)):
+            row, col = int(round(y)), int(round(x))
+            distance = (yy + row - y) ** 2 + (xx + col - x) ** 2
+            star = np.exp(-0.5 * distance / (fwhm / 2.355) ** 2) + 0.03 / (1 + distance / 4)
+            light[row - 4 : row + 5, col - 4 : col + 5] += peak * star
+        sky = np.full((size, size), 1000.0, dtype=np.float32)
+        frame = sky + light + rng.normal(0.0, np.sqrt((light + 1000.0) / 1.6))
+        return frame.astype(np.float32), sky, np.full_like(sky, 25.0), light
+
+    def test_sharp_stars_are_no_cosmic_rays(self):
+        frame, sky, rms, light = self._sharp_stars()
+        rows, cols = np.nonzero(light < 1.0)
+        chosen = np.random.default_rng(6).permutation(rows.size)[:60]
+        rows, cols = rows[chosen], cols[chosen]
+        frame[rows, cols] += 1000.0
+
+        mask = self._detect(frame, sky, rms)
+
+        self.assertGreater(np.mean(mask[rows, cols]), 0.9)
+        self.assertLess(np.count_nonzero(mask & (light > 100.0)), 10)
+
+    def test_the_sharpness_of_the_stars_is_measured_unless_cosmic_rays_outnumber_them(self):
+        frame, sky, rms, light = self._sharp_stars()
+        free = np.zeros(frame.shape, dtype=bool)
+        self.assertAlmostEqual(_fwhm_from_stars(frame, sky, rms, free), 1.7, delta=0.15)
+        rows, cols = np.nonzero(light < 1.0)
+        frame[rows[::20], cols[::20]] += 5000.0
+        self.assertIsNone(_fwhm_from_stars(frame, sky, rms, free))
+        self.assertIsNone(_fwhm_from_stars(sky, sky, rms, free))
+        self.assertIsNone(_fwhm_from_stars(frame, None, rms, free))
+
+    def test_a_subtracted_sky_changes_nothing(self):
+        frame, sky, rms, _light = self._sharp_stars(fwhm=3.5)
+        frame[100, 40:46] += 400.0
+        frame[300, 300] += 3000.0
+        mask = self._detect(frame, sky, rms)
+        self.assertTrue(mask[300, 300])
+        np.testing.assert_array_equal(self._detect(frame - 1000.0, sky - 1000.0, rms), mask)
 
     def test_a_long_track_is_kept_unless_it_touches_the_upstream_mask(self):
         frame, sky, rms = self._noise_frame()

@@ -33,7 +33,7 @@ def image_hdus(hdul, hdu=None) -> list:
             )
             return []
         return [hdu]
-    hdus = []
+    hdus, cubes = [], []
     for idx, item in enumerate(hdul):
         try:
             info = item.get_info()
@@ -42,11 +42,17 @@ def image_hdus(hdul, hdu=None) -> list:
             continue
         if info.get("hdutype") == 0 and info.get("ndims") == 2:
             hdus.append(idx)
+        elif info.get("hdutype") == 0 and info.get("ndims", 0) > 2:
+            cubes.append(idx)
     if not hdus:
         print("ERROR: No suitable Image HDUs found.")
+        if cubes:
+            print(f"  HDU(s) {cubes} have more than two dimensions. Save each plane as a 2-D image first.")
     science = [idx for idx in hdus if _extname(hdul[idx]) == "SCI"]
     if science and len(science) < len(hdus):
-        print(f"  Using the {len(science)} image HDU(s) named SCI; {len(hdus) - len(science)} others are not science images.")
+        print(
+            f"  Using the {len(science)} image HDU(s) named SCI; {len(hdus) - len(science)} others are not science images."
+        )
         return science
     return hdus
 

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import unittest
 
 import numpy as np
@@ -257,6 +259,25 @@ class TestSkyMeshRoundtrip(unittest.TestCase):
             diag2,
         )
         self.assertNotIn("box_size", diag2)
+
+
+class TestRmsDips(unittest.TestCase):
+    def _rms(self, frame):
+        config = {"box_size": 64, "auto_box_scaling": False}
+        with contextlib.redirect_stdout(io.StringIO()):
+            return estimate_background(frame, np.zeros(frame.shape, dtype=bool), config)[1]
+
+    def test_the_rms_beside_an_overscan_is_that_of_the_sky(self):
+        frame = np.random.default_rng(1).normal(600.0, 13.0, (512, 560)).astype(np.float32)
+        frame[:, 540:] = 275.0
+        rms = self._rms(frame)
+        self.assertTrue(np.all(np.isfinite(rms)))
+        self.assertGreater(rms[:, :500].min(), 6.0)
+
+    def test_the_rms_of_a_box_without_noise_stays_unknown(self):
+        frame = np.random.default_rng(1).normal(600.0, 13.0, (512, 512)).astype(np.float32)
+        frame[:, :192] = 600.0
+        self.assertTrue(np.all(np.isinf(self._rms(frame)[:, :32])))
 
 
 class TestDipRepair(unittest.TestCase):

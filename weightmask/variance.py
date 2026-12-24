@@ -15,6 +15,8 @@ _MEGACAM_CARD = "DSEC"
 _SEAM_GAP, _SEAM_WIDTH = 6, 12
 # Two amplifiers of one CCD differ by a few percent; beyond this factor one of them is dead or the flat is not a flat.
 _MAX_STEP = 2.0
+# A sky map within this many sky RMS of 0 can come from an image whose sky was subtracted.
+_SUBTRACTED_SIGMA = 3.0
 
 
 def _calculate_empirical_noise_params(sci_data, obj_mask, patch_size, robust_sigma_clip):
@@ -208,6 +210,53 @@ def amplifier_gain_map(header, shape, fallback):
     return gain
 
 
+def _beside_the_seam(plane, bad, sections):
+    """Both amplifiers and, for each row, the median of ``plane`` beside the line where they meet.
+
+    Returns ``(plane, left, right, before, after)``: ``plane`` is a view of the input, transposed when one
+    amplifier lies above the other, and the sections fit that view. A row without a usable pixel is NaN.
+    """
+    if max(s[0] for s in sections) >= min(s[1] for s in sections):  # one above the other
+        plane, bad = plane.T, bad.T
+        sections = [(c0, c1, r0, r1) for r0, r1, c0, c1 in sections]
+    left, right = sorted(sections, key=lambda s: s[2])
+    rows = slice(max(left[0], right[0]), min(left[1], right[1]))
+
+    def strip(c0, c1):
+        columns = slice(max(c0, left[2]), max(min(c1, right[3]), left[2]))
+        usable = np.isfinite(plane[rows, columns]) & ~bad[rows, columns]
+        return nan_reduce(np.nanmedian, np.where(usable, plane[rows, columns], np.nan), axis=1)
+
+    before = strip(left[3] - _SEAM_GAP - _SEAM_WIDTH, left[3] - _SEAM_GAP)
+    after = strip(right[2] + _SEAM_GAP, right[2] + _SEAM_GAP + _SEAM_WIDTH)
+    return plane, left, right, before, after
+
+
+def amplifier_offsets(sci_data, header, masked):
+    """What to subtract from the image so that its two amplifiers meet at one level, or None.
+
+    A raw frame holds two bias levels. The sky model is smooth and cannot follow the step between them,
+    so the pixels along it would look like a trail. A step below the noise of a pixel is left in.
+    """
+    sections = amplifier_sections(header, sci_data.shape)
+    if sections is None:
+        return None
+    _view, _left, _right, before, after = _beside_the_seam(sci_data, masked, sections)
+    steps = (after - before)[np.isfinite(after - before)]
+    if steps.size < _SEAM_WIDTH:
+        return None
+    step = float(np.median(steps))
+    # The median of n pixels scatters by sqrt(pi / 2n) of a pixel's noise, and a step is the difference of two.
+    noise = mad_std(steps) * np.sqrt(_SEAM_WIDTH / np.pi)
+    if not abs(step) > noise > 0:
+        return None
+    print(f"    The two amplifiers differ by {step:.5g} ADU where they meet, as in a raw frame. Took it out.")
+    row0, row1, col0, col1 = max(sections, key=lambda s: s[0] + s[2])
+    offsets = np.zeros(sci_data.shape, dtype=np.float32)
+    offsets[row0:row1, col0:col1] = step
+    return offsets
+
+
 def level_amplifiers(sensitivity, sections, bad_mask=None):
     """``gain * flat`` with its two amplifiers scaled so that it has no step where they meet.
 
@@ -220,21 +269,8 @@ def level_amplifiers(sensitivity, sections, bad_mask=None):
     ``bad_mask`` marks the flat's bad pixels, to leave out.
     """
     leveled = np.array(sensitivity, copy=True)
-    view, bad = leveled, np.zeros(leveled.shape, dtype=bool) if bad_mask is None else bad_mask
-    if max(s[0] for s in sections) >= min(s[1] for s in sections):  # one above the other
-        view, bad = view.T, bad.T
-        sections = [(c0, c1, r0, r1) for r0, r1, c0, c1 in sections]
-    left, right = sorted(sections, key=lambda s: s[2])
-    rows = slice(max(left[0], right[0]), min(left[1], right[1]))
-
-    def strip(c0, c1):
-        columns = slice(max(c0, left[2]), max(min(c1, right[3]), left[2]))
-        values = view[rows, columns]
-        usable = np.isfinite(values) & (values > 0) & ~bad[rows, columns]
-        return nan_reduce(np.nanmedian, np.where(usable, values, np.nan), axis=1)
-
-    before = strip(left[3] - _SEAM_GAP - _SEAM_WIDTH, left[3] - _SEAM_GAP)
-    after = strip(right[2] + _SEAM_GAP, right[2] + _SEAM_GAP + _SEAM_WIDTH)
+    bad = np.zeros(leveled.shape, dtype=bool) if bad_mask is None else bad_mask
+    view, left, right, before, after = _beside_the_seam(leveled, bad | ~(leveled > 0), sections)
     step = nan_reduce(np.nanmedian, (before / after)[:, None], axis=0)[0]
     if not 1 / _MAX_STEP < step < _MAX_STEP:  # also NaN, without a usable pixel
         print(f"    WARNING: a step of {step:.3g} between the two amplifiers is not a ratio of gains; left in.")
@@ -335,6 +371,29 @@ def _rescale_variance_robust(inv_variance, sci_data, sky_map, obj_mask, epsilon)
     return inv_variance
 
 
+def _subtracted_sky(sky_map, flat_map, bkg_rms_map, gain, read_noise_e):
+    """Sky level in ADU that was subtracted from the image before, or 0.
+
+    The noise formula needs the light of the sky. When the sky map is near 0 and the measured noise is
+    well above the read noise, that light was there and is no longer in the image. It is the level that
+    explains the measured noise.
+    """
+    step = max(1, min(sky_map.shape) // 512)
+    sky, flat, rms, gain = (
+        np.broadcast_to(np.asarray(plane), sky_map.shape)[::step, ::step]
+        for plane in (sky_map, flat_map, bkg_rms_map, gain)
+    )
+    good = rms_valid_mask(rms) & np.isfinite(sky) & (flat > 0)
+    if not np.any(good):
+        return 0.0
+    sensitivity = (gain * flat)[good]
+    level, noise = float(np.median(sky[good])), float(np.median(rms[good]))
+    explained = np.median(rms[good] ** 2 * sensitivity - read_noise_e**2 / sensitivity)
+    if level > _SUBTRACTED_SIGMA * noise or explained - max(level, 0.0) < 0.5 * noise**2 * np.median(sensitivity):
+        return 0.0
+    return float(explained - level)
+
+
 def _calculate_inverse_variance_rms(bkg_rms_map, epsilon):
     """
     Internal: Calculate inverse variance based on SEP's background RMS map.
@@ -382,8 +441,14 @@ def calculate_inverse_variance(
                 gain, read_noise_e = emp_gain, emp_rn_e
         elif flat_map is None or sky_map is None:
             raise ValueError("variance method 'theoretical' requires flat and sky maps")
+        light = sky_map
+        if bkg_rms_map is not None:
+            subtracted = _subtracted_sky(sky_map, flat_map, bkg_rms_map, gain, read_noise_e)
+            if subtracted:
+                print(f"    The sky was subtracted before: the noise is that of a sky of {subtracted:.5g} ADU.")
+                light = sky_map + subtracted
         inv_var = _calculate_inverse_variance_theoretical(
-            sky_map, flat_map, gain, read_noise_e, epsilon, cfg["flat_rel_noise"]
+            light, flat_map, gain, read_noise_e, epsilon, cfg["flat_rel_noise"]
         )
         inv_var = _mask_unmeasured_rms(inv_var, bkg_rms_map)
 

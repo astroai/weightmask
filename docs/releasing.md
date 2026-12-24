@@ -74,6 +74,19 @@ For each CCD, check that
 Add a few exposures picked at random that nobody has looked at yet. While 0.4.0 was
 prepared, the first two batches of new exposures both showed new faults.
 
+Run frames of other cameras too. Up to 0.4.0 only calibrated MegaCam frames had been
+used, and the first frames from elsewhere showed six faults. These are public:
+
+| frame | what it tests |
+|---|---|
+| ZTF `20200604442106` and `20200604430394`, field 640, zr, ccd 3, quadrant 4 | crowded stars 1.7 pixels wide; `CR` pixels that are in both frames are stars |
+| Hubble WFC3/IR `idnm0xu2q_flt` | stars 1.2 pixels wide, electrons per second, no cosmic rays left |
+| Hubble ACS `jclt78jkq_flc` | header cards without a keyword; its `DQ` value 4096 marks the cosmic rays |
+| a Pan-STARRS stack, in linear flux | the sky is subtracted and there are no cosmic rays |
+| Gemini GMOS `N20170926S0120`, raw | twelve amplifiers that share three CCD names |
+| ESO OmegaCAM, raw | an overscan that no header card gives |
+| MegaCam `2501491o` and `2514827o`, raw | the step between two bias levels; no trail |
+
 Run one exposure with its flat and mask as well. The headers of the `p` files name them
 in `IMRED_FF` and `IMRED_MK`, and the same address serves most of them. The mask is a
 keep-map for `--badpix_mask`.

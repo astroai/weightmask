@@ -72,7 +72,8 @@ cosmic_ray:
   niter: 2                       # astroscrappy iterations
   dynamic_objlim: true           # raise objlim with the fraction of the frame already masked
   psf_aware: true                # extra peakiness gate so stars are not taken as CRs
-  psf_fwhm_guess: 3.0            # pixels; FWHM used by that gate
+  psf_fwhm_guess: 3.0            # pixels; FWHM used by that gate without SEEING in the header;
+                                 # sharper stars are measured on the image
   dilate_cr: false               # extra morphological grow of CR (usually off)
   dilation_radius: 0             # pixels; used only if dilate_cr
   max_component_area: 12         # drop CR islands larger than this (likely stars/bleed), unless
@@ -283,7 +284,8 @@ variance:
   # ivar = g^2 F^2 / (S*g*F + RN^2). A spatially varying flat moved aperture flux
   # by more than the fixture read-noise floor, so the sky term is S*g*F.
   gain_keyword: ["GAIN", "GAINA", "GAINB", "CCDGAIN"]  # e-/ADU; first present header wins
-  rdnoise_keyword: ["RDNOISE", "RDNOIS", "RON"]        # e-; first present header wins
+                                 # (a BUNIT in electrons means 1)
+  rdnoise_keyword: ["RDNOISE", "RDNOIS", "RON", "READNOI", "READNOISE"]  # e-; first present header wins
   default_gain: 1.5              # e-/ADU; used only if no gain keyword is present
   default_rdnoise: 5.0           # e-; used only if no read-noise keyword is present
   epsilon: 1.0e-9                # validity cut / safe-flat substitute; not added to the denominator
