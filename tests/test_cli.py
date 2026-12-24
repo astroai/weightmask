@@ -25,6 +25,17 @@ from weightmask.reconstruct_sky import main as reconstruct_sky_main
 from weightmask.reconstruct_sky import parse_args
 
 
+@contextlib.contextmanager
+def _working_directory(path):
+    """``contextlib.chdir``, which needs Python 3.11."""
+    previous = os.getcwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(previous)
+
+
 class TestValidateFitsFile(unittest.TestCase):
     @patch("weightmask.cli.fitsio.FITS")
     def test_validate_fits_file_valid(self, mock_fits):
@@ -424,7 +435,7 @@ output_params:
 
 class TestCLIConfigDefaults(unittest.TestCase):
     def test_no_config_uses_packaged_defaults(self):
-        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+        with tempfile.TemporaryDirectory() as tmp, _working_directory(tmp):
             with open("weightmask.yml", "w") as handle:
                 handle.write("cosmic_ray: {niter: 1}\n")
             self.assertEqual(load_configuration(None), default_config())
@@ -551,7 +562,7 @@ class TestReconstructSkyCLI(unittest.TestCase):
         self.assertEqual(cm.exception.code, 2)
 
     def test_reconstruct_sky_is_an_ordinary_science_filename(self):
-        with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+        with tempfile.TemporaryDirectory() as tmp, _working_directory(tmp):
             fitsio.write("reconstruct-sky", np.full((32, 32), 1000.0, dtype=np.float32), clobber=True)
             self.assertEqual(run_pipeline(["reconstruct-sky", "-o", "out.weight.fits"]), 0)
             self.assertEqual(fitsio.read("out.weight.fits").shape, (32, 32))
