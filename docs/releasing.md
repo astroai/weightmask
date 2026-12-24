@@ -44,7 +44,8 @@ check; ordinary CI does not download or run the campaign.
 Simulations and the gate missed faults that whole exposures showed at once. Before a
 release that changes a mask, the sky or the variance, run it and the previous release
 on these public CFHT MegaCam exposures, all CCDs. The archive serves them without a
-login at `https://www.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/data/pub/CFHT/<id>.fits.fz`.
+login at
+`https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/raven/files/cadc:CFHT/<id>.fits.fz`.
 
 | exposure | what it tests |
 |---|---|
@@ -52,7 +53,11 @@ login at `https://www.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/data/pub/CFHT/<id>.fits.f
 | `831147p` | a wide real trail over nine CCDs, ccd03 to ccd11, 7 pixels FWHM and 2 sky RMS |
 | `931329p` | a very bright real trail over ccd00 to ccd04, and the bright stars of the Orion nebula |
 | `3015869p` | a real trail fainter than the noise of a pixel on ccd06, ccd14, ccd23, ccd31 and ccd32 |
+| `3092612p` | two real trails in the u band, one of them at the limit of 1 sky RMS |
 | `2514827p`, `2780860p` | bright stars whose diffraction spikes are not trails (#80) |
+| `2813842p` | the reflection ghost of a very bright star in the z band |
+| `1851960p` | bad tracking: every star is a dash, which is not a trail |
+| `2501491p` | over 100 bad columns at twice the sky, in the z band |
 | `2079618p` | no trail on any CCD; ccd22 is brighter along its sides |
 | `1651279p` | the dense star cluster NGC 6791 |
 
@@ -62,7 +67,12 @@ For each CCD, check that
   a median near 0 over the pixels without a flag;
 - no good pixel has `INVALID_VARIANCE`, and every pixel the archive blanked with 0 has
   `NO_DATA` or `BAD`;
-- `STREAK` covers a trail that can be seen, and nothing else. Look at the pictures.
+- `STREAK` covers a trail that can be seen, and nothing else. Look at the pictures. For
+  0.4.0 it was wrong on 14,428 pixels: 2,768 of `2813842p`, 1,723 of `1851960p`, 755 of
+  `2780860p` and 9,182 of `3092612p`, at the edge of a halo.
+
+Add a few exposures picked at random that nobody has looked at yet. While 0.4.0 was
+prepared, the first two batches of new exposures both showed new faults.
 
 Run one exposure with its flat and mask as well. The headers of the `p` files name them
 in `IMRED_FF` and `IMRED_MK`, and the same address serves most of them. The mask is a

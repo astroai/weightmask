@@ -5,10 +5,28 @@
 Faster, with better cosmic-ray and streak masks. Defaults changed, so masks,
 weights and confidence maps differ from 0.3.0. The figures below marked
 "simulated" come from simulated MegaCam CCDs (2112 x 4644 pixels or part of one)
-with known truth; the new defaults have not been qualified on real frames yet.
+with known truth.
+
+### Real exposures
+
+The release was run on 23 whole public CFHT MegaCam exposures, 900 CCDs in eight filters,
+five of them with their own flats and masks. Trails were identified by eye.
+
+- Ten of the exposures were picked at random and played no part in the development. On
+  the 30 CCDs that a satellite trail crosses there, `STREAK` covers 80% of the trail's
+  length on average, against 4% with 0.3.0. (0.3.0 gave most of the rest `DETECTED`,
+  which leaves the weight as it is.) On 46 other CCDs of theirs 2,768 pixels are flagged
+  wrongly, on the ghost of a very bright star; 0.3.0 flagged 57,150.
+- `STREAK` is wrong on 6 of the 900 CCDs, 14,428 pixels in all: two CCDs with that ghost,
+  one with the halo of a star off the chip, one between the spikes of two stars, and two
+  of a frame with bad tracking, on which every star is a dash.
+- The scatter of the sky is within 5% of what the inverse variance predicts on 899 CCDs,
+  and 8% below it on the last. No good pixel lost its weight to an invalid variance.
 
 ### Performance
 
+- A whole MegaCam exposure of 40 CCDs with its flat and mask takes 397 s instead of
+  830 s on four cores (`--nproc 4`, 2079618p, bad-pixel masks not cached).
 - The bad-pixel search takes 0.5 s instead of 27 s on a 9.8 Mpix flat without a
   cached mask: box counts settle nearly every pixel, and the exact median is
   computed only for the rest. The mask is the same.
@@ -106,14 +124,20 @@ with known truth; the new defaults have not been qualified on real frames yet.
 
 ### Known limitations
 
-- This release does not claim validated real-trail recall. The local MegaCam
-  label set has no independently confirmed trail, so that recall is `n/a`.
+- This release does not claim validated real-trail recall. The label set of the science
+  gate has no independently confirmed trail, so that recall is `n/a`. The trails under
+  "Real exposures" were identified by eye.
 - A trail that runs within a few degrees along a diffraction spike and through its
   star is dropped with the spike, unless it is bright compared with it (simulated
   trails are lost at 8 sigma and kept at 20). 0.3.0 kept such trails, together with
   the spikes.
-- Trails of about 500 pixels are still missed below about 6 sigma, and so are some
-  faint trails of 8 pixels FWHM or more.
+- Trails of about 500 pixels are still missed below about 6 sigma, and so are the short
+  pieces of a trail that crosses the corner of a CCD. Long trails are found down to
+  about 1 sky RMS at their peak.
+- A line between the spikes of two bright stars, or the edge of the ghost of a very
+  bright one, can still be flagged as `STREAK`.
+- The sky is the mode that SEP estimates. Where the pixel noise is skewed, it lies below
+  the median: by 0.16 sky RMS in the z-band exposure 2501491p.
 
 ## 0.3.0 - 2026-10-15
 
