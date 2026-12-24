@@ -18,9 +18,11 @@ default and does not zero weight. `BAD`, `SAT`, `CR`, `STREAK`,
 non-finite science pixels and prescan/overscan regions outside `DATASEC` (`NO_DATA`). They have no usable
 sky response and receive zero weight.
 
-**Method.** On a real flat, a local median filter estimates the illumination.
-Pixels whose ratio to that surface is outside `[local_low_thresh,
-local_high_thresh]` are flagged. Optional column detection marks low-response
+**Method.** On a real flat, the median of a local box estimates the illumination.
+Pixels whose ratio to that median is outside `[local_low_thresh,
+local_high_thresh]` are flagged. Counting how many pixels of the box lie above and
+below the two limits settles this for nearly every pixel; the median itself is
+taken only for the rest. Optional column detection marks low-response
 columns from the derivative of the column median. With no flat, the pipeline
 uses `F = 1` and skips this flat-based `BAD` step. Pixels outside the header's
 `DATASEC` bounding box (when smaller than the HDU array) are flagged as
@@ -94,6 +96,15 @@ made the threshold more permissive under a pure unit rescaling. The canonical
 8.5 is the historical shipped conservative setting; the scale-control evidence
 establishes dimensional consistency, not that 8.5 is an optimized threshold.
 
+The charge of a hit diffuses into the pixels beside it (0.4 to 0.5 pixel sigma in
+a thick CCD). Two settings follow from that. `objlim` compares the Laplacian of a
+pixel with the fine structure around it, and a high value takes such a hit for a
+star. The shipped 5 is astroscrappy's own default; the PSF gate above does the
+work of keeping stars. `wing_sigma` then adds the
+pixels that touch a hit and stand that many sky RMS above the sky, which the
+Laplacian does not see. A component over `max_component_area` is kept when it is a
+thin track that does not touch the pixels masked before.
+
 **Config.** `cosmic_ray`.
 
 ## Detected objects (`DETECTED`)
@@ -106,7 +117,9 @@ photometry; it does not zero the weight unless
 scaled by object flux (halo), a small binary dilation, and optional
 axis-aligned diffraction-spike bars on the brightest compact sources.
 Highly elongated detections can be withheld from `DETECTED` and handed to
-the streak stage.
+the streak stage. An object of 1000 pixels or more that covers less than 2.5 times
+`pi a b` of its own moments, such as a bright trail blended with a star, is masked
+by its pixels and not by an ellipse.
 
 **Config.** `sep_objects`.
 
@@ -120,8 +133,26 @@ trail-aligned strip is refined on the full-resolution image:
 
 - Binned Hough-peak search.
 - Elongated contour morphology.
-- Strip profile growth and geometric gates (`mask_params`).
-- Optional sparse RANSAC on residual bright pixels for dashed trails.
+- Strip profile growth and geometric gates (`mask_params`). The fitted line is
+  refined on averages along the trail, so a trail too faint to see in single rows
+  is still followed. The width that `max_support_width` limits is the one at half
+  of the profile's peak; the mask extends to where the profile falls below
+  `profile_sigma_threshold`. The ends come from the last stretch of the trail that
+  holds flux in a window of 33 pixels.
+- Optional sparse RANSAC on residual bright pixels for dashed trails. A line must
+  hold twice as many of them as the bands beside it, because any line through the
+  halo of a bright star holds many.
+
+A line from any of the three is dropped as a diffraction spike when its light
+fades away from a star in the strip whose peak is over 300 times the sky RMS. The
+line's measured part is split in three by the light `sum(L / r²)` that spikes
+of those stars would have there (`L` is a star's light, `r` the distance from it).
+A trail is as bright in the faintest third as in the others. A spike is less than
+half as bright there, and no brighter than ten times what `sum(L / r²)` predicts
+from the brighter thirds. Measured on the figure of
+[issue 80](https://github.com/astroai/weightmask/issues/80), the spikes of two
+saturated stars on CFHT MegaCam fall as `r` to the power -3 between 230 and 470
+pixels from the star, split into arms that leave the pixel rows by 1 to 2.5 degrees.
 
 Refits must retain the required along-trail support before a narrower strip can
 replace the current fit. The supplied config groups Hough support across gaps

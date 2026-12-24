@@ -14,7 +14,7 @@ flat_masking:
   dead_ccd_min_hdus: 8           # skip the veto on small MEFs (too few siblings)
   dead_ccd_badpix_fraction: 0.9  # if already this fraction BAD, treat the CCD as dead
   bad_mask_cache: true           # reuse each flat HDU's bad-pixel mask across exposures
-                                 # (~20 s per 9.8 Mpix HDU otherwise); the key covers the
+                                 # (under 1 s per 9.8 Mpix HDU otherwise); the key covers the
                                  # flat's path/size/mtime, HDU index, shape and every setting
                                  # above; v4 masks are tile-size independent.
   bad_mask_cache_dir: null       # null → <flat directory>/.weightmask_cache
@@ -45,11 +45,11 @@ saturation:
 sep_background:
   method: "sep"                  # "sep", "median_filter", or "robust_median_fallback"
   box_size: 128                  # pixels; SEP mesh box (bw/bh)
-  auto_box_scaling: true         # grow the box on large CCDs, capped by max_box_size
+  auto_box_scaling: true         # shrink the box on small detectors (box_size is the ceiling)
   filter_size: 3                 # SEP mesh-filter width (fw/fh)
   iterations: 2                  # object-mask / background refinement loops; 0 disables them
   mask_threshold: 0.8            # masked-fraction cut; above this, skip the mesh and use global SEP
-  max_box_size: 1024             # pixels; cap for auto_box_scaling
+  max_box_size: 1024             # pixels; largest box tried when a mesh fails
   median_kernel_size: 31         # pixels; kernel if method is median_filter
   smooth_surface_fallback: true  # if SEP fails, fall back rather than crash
   dip_repair_enable: true        # fill mesh undershoots next to bright masks when data agree
@@ -118,7 +118,7 @@ sep_objects:
 
 streak_masking:
   enable: true                   # STREAK bit: binned Hough peaks + contours + strip refine + optional RANSAC
-  profile_accept: true           # keep only the fitted line; drop components wider than max_support_width
+  profile_accept: true           # keep only the part of a RANSAC trail that follows its fitted line
   houghpeak_params:
     enable: true                 # binned Hough-peak extractor
     bin: 4                       # spatial binning before the peak search
@@ -153,7 +153,8 @@ streak_masking:
     min_row_hits: 4              # along-trail occupancy gate
     min_row_hit_fraction: 0.20   # fraction of rows that must contain mask
     min_col_hit_fraction: 0.10   # fraction of columns that must contain mask
-    max_support_width: 12        # pixels; reject if the refined trail is wider
+    max_support_width: 12        # pixels; reject if the trail is wider at half of its peak,
+                                 # counting the padding on both sides
     max_premasked_fraction: 0.25 # drop a streak component lying mostly in the upstream
                                  # mask: it is not a new finding. Unconfirmed linear features
                                  # sit at 0.02 on MegaCam; saturated-star bleed at 0.45.
@@ -163,10 +164,10 @@ streak_masking:
     # MegaCam, in sigma: unconfirmed linear features 3.0 and 3.2; saturated-star bleed
     # 1138 and 1345; hot column group ~2000; bright star arm 155.
     #
-    # UNCALIBRATED AT THE HIGH END. 20 is a 6x margin above the two trails that
-    # exist locally -- a sample of two. A bright satellite constellation would be
-    # deleted by this rule, and nothing in the local corpus would ever show it.
-    # Raise it, or null it, if that matters more than the artefacts below.
+    # UNCALIBRATED AT THE HIGH END. 50 stays below every artefact above. It was
+    # 20 until 0.4.0, six times the two trails that exist locally, which deleted
+    # any bright satellite: one of about magnitude 7 reaches 20 (an estimate).
+    # Raise it, or null it, for brighter ones.
     #
     # Historical 0.2.0 veto measurements preceded the 0.2.1 object-mask fixes.
     # Correct upstream masks now suppress some of those artefacts on their own;
@@ -176,7 +177,7 @@ streak_masking:
     # persists at 0.90 across epochs of the same field, against 0.02 for a real
     # trail. `--persistence` uses that. The star arm persists at only 0.41 and is
     # not reliably caught that way.
-    max_component_sigma: 20.0
+    max_component_sigma: 50.0
     max_row_gap: 24              # Hough only: group support across short gaps from star masks
     min_row_run: 8               # reject short noise runs before grouping; gaps stay unfilled
     angle_fan_slack: 13.0        # pixels; support up to max_support_width + this retries +-0.25..1 deg rotations
@@ -231,7 +232,8 @@ streak_masking:
   star_trail_veto:
     enable: true
     thresh_sig: 2.5              # sky-RMS units; elongated-source threshold
-    min_sources: 20              # fewer elongated sources in a mode than this = no family
+    min_sources: 20              # fewer separate elongated sources in a mode than this = no family;
+                                 # the pieces of one line count as one source
     mode_window_deg: 10.0        # full width of the dominant-mode orientation window
     max_angle_spread_deg: 10.0   # MAD of the family's angles must be under this
     min_elongation: 3.0          # major/minor axis ratio of a trailed source
@@ -248,6 +250,8 @@ streak_masking:
     dilation_radius: 1           # pixels; grow each RANSAC trail
     max_trials: 300              # RANSAC iterations
     max_trails: 3                # stop after this many residual lines
+    max_component_sigma: 20.0    # as in mask_params, but tight: no bright trail is left for this
+                                 # stage, and bright sources in a row are; null disables
     # Cost bounds for crowded fields. Both are inert on the fields this stage
     # was tuned on (2.3-4.6k candidates and tens of rejected models per HDU)
     # and bind only where the loop is otherwise unbounded: on non-sidereal

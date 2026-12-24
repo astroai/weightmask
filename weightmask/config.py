@@ -374,6 +374,7 @@ CONFIG_SCHEMA = {
             "dilation_radius": _NONNEGATIVE_INTEGER,
             "max_trials": _POSITIVE_INTEGER,
             "max_trails": _POSITIVE_INTEGER,
+            "max_component_sigma": _number(0, exclusive_minimum=True, nullable=True),
             "max_candidates": _POSITIVE_INTEGER,
             "max_rejected": _POSITIVE_INTEGER,
         },

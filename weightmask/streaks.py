@@ -334,6 +334,54 @@ def _refit_endpoints_from_strip(strip, centered, bg_std):
     return tuple((float(x), float(y)) for y, x in ends)
 
 
+# A star bright enough for its diffraction spikes to pass for trails: its peak,
+# in units of the background RMS.
+_SPIKE_STAR_SIGMA = 300.0
+# How far beside a line its flanks are: past the wings of a trail.
+_FLANK_OFFSET_PX = 7.5
+
+
+def _fades_from_a_star(brightness, flux, noise, positions):
+    """Whether a line is a diffraction spike: bright beside a star, faint away from it.
+
+    A trail keeps its brightness along its length, and passes a star by chance. A
+    spike falls with the square of the distance from its star or faster (with the
+    cube on CFHT MegaCam). The line is split in three parts by the brightness that
+    the spikes of the stars in the strip would have there, and it is a spike when
+    the faintest part is clearly fainter than half of the brighter of the other
+    two. (The nearest need not be the brightest, as the line may miss the star.)
+    A trail that runs along a spike is saved by its own light, far from the star.
+
+    ``brightness`` is the significance of the whole strip, masked sources included;
+    ``flux`` and ``noise`` are those of its measured rows (NaN elsewhere) and
+    ``positions`` those rows' pixels along the line.
+    """
+    brightness = np.nan_to_num(brightness, nan=0.0)
+    labels, n_stars = ndi.label(brightness > _SPIKE_STAR_SIGMA)
+    if not n_stars:
+        return False
+    index = np.arange(1, n_stars + 1)
+    light = ndi.sum_labels(brightness, labels, index)
+    stars = ndi.mean(np.broadcast_to(positions[:, None], labels.shape), labels, index)
+
+    # The median of a block is not moved by what is left of a source beside the line.
+    measured = np.flatnonzero(np.isfinite(flux))
+    if measured.size < 24:
+        return False
+    blocks = np.array_split(measured, max(6, measured.size // 12))
+    at = np.array([np.mean(positions[rows]) for rows in blocks])
+    level = np.array([np.median(flux[rows]) for rows in blocks])
+    error = np.array([1.25 * np.sqrt(np.mean(noise[rows] ** 2) / rows.size) for rows in blocks])
+    # What the spikes of these stars would leave there, up to a factor.
+    expected = np.sum(light / np.maximum(np.abs(at[:, None] - stars), 10.0) ** 2, axis=1)
+    near, middle, far = np.array_split(np.argsort(-expected, kind="stable"), 3)
+    bright = max((near, middle), key=lambda part: np.median(level[part]))
+    errors = [1.25 * np.sqrt(np.mean(error[part] ** 2) / part.size) for part in (far, bright)]
+    reference = np.median(level[bright])
+    ratio = min(0.5, 10.0 * np.median(expected[far]) / np.median(expected[bright]))
+    return bool(np.median(level[far]) + 3.0 * np.hypot(errors[0], ratio * errors[1]) < ratio * reference)
+
+
 def _rejected(shape, reason, support_width=0, row_hit_fraction=0.0, mask_pixels=0):
     return np.zeros(shape, dtype=bool), {
         "support_width": support_width,
@@ -357,6 +405,35 @@ def _significance_image(data_sub, bkg_rms_map, existing_mask):
         usable_rms = np.where(valid_rms, bkg_rms_map, 1.0)
         image = np.where(valid_rms, data_sub / np.where(usable_rms > 0, usable_rms, 1.0), np.nan)
     return image if existing_mask is None else np.where(existing_mask, np.nan, image)
+
+
+def _nearest_significance(data_sub, bkg_rms_map, strip):
+    """The strip's pixels in units of the background RMS, whatever the existing mask says; 0 outside."""
+    yy, xx = (
+        np.clip(np.rint(strip[name]).astype(int), 0, size - 1)
+        for name, size in zip(("y_coords", "x_coords"), data_sub.shape)
+    )
+    values = np.where(strip["inside"] & np.isfinite(data_sub[yy, xx]), data_sub[yy, xx], 0.0)
+    if bkg_rms_map is None:
+        return values
+    rms = bkg_rms_map[yy, xx]
+    return np.where(rms_valid_mask(rms), values / np.where(rms > 0, rms, 1.0), 0.0)
+
+
+def _strip_is_spike(data_sub, bkg_rms_map, strip, centered, columns, noise, span=slice(None)):
+    """``_fades_from_a_star`` for ``columns`` of a sampled strip, over its rows in ``span``."""
+    known = np.count_nonzero(np.isfinite(centered[:, columns]), axis=1)
+    measured = np.zeros(known.size, dtype=bool)
+    measured[span] = 2 * known[span] >= max(1, np.count_nonzero(columns))
+    flux = np.full(known.size, np.nan)
+    flux[measured] = np.nanmean(centered[np.ix_(measured, columns)], axis=1)
+    _origin, along, _across = _strip_axes(strip, centered.shape)
+    return _fades_from_a_star(
+        _nearest_significance(data_sub, bkg_rms_map, strip),
+        flux,
+        noise / np.sqrt(np.maximum(known, 1)),
+        np.arange(known.size) * np.hypot(*along),
+    )
 
 
 def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask=None, detect_img=None):
@@ -562,6 +639,11 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
         occluded[ends[-1] + 1 :] = False
         if np.any(occluded):
             occluded_geometry = yy, xx, occluded
+
+    ends = np.flatnonzero(row_hits)
+    span = slice(ends[0], ends[-1] + 1)
+    if _strip_is_spike(data_sub, bkg_rms_map, strip, centered, support_cols, bg_std, span):
+        return _rejected(data_sub.shape, "star_spike", support_width, row_hit_fraction)
 
     refined_strip = np.zeros(centered.shape, dtype=bool)
     refined_strip[row_hits, :] = support_cols[np.newaxis, :]
@@ -911,6 +993,40 @@ def _near_line_through(points, members, threshold):
     return np.abs((points - origin) @ vectors[:, 0]) <= threshold
 
 
+def _denser_than_its_flanks(candidates, p0, p1, on_line, threshold):
+    """Whether a line holds twice the candidates of the bands of its width beside it.
+
+    Any line through the halo of a bright star is dense, and so are its flanks.
+    """
+    along = (p1 - p0) / np.hypot(*(p1 - p0))
+    offset = candidates - p0
+    position = offset @ along
+    across = np.abs(offset @ np.array([-along[1], along[0]]))
+    within = (position >= 0) & (position <= np.hypot(*(p1 - p0)))
+    flanks = within & (np.abs(across - _FLANK_OFFSET_PX) <= threshold)
+    return on_line >= np.count_nonzero(flanks)  # one line against two flanks
+
+
+def _line_is_spike(data_sub, bkg_rms_map, detect_img, p0, p1, mask_cfg):
+    """``_fades_from_a_star`` for the central three pixels of the line from ``p0`` to ``p1`` (y, x)."""
+    strip = _sample_trail_strip(
+        detect_img,
+        ((float(p0[1]), float(p0[0])), (float(p1[1]), float(p1[0]))),
+        mask_cfg["strip_length"],
+        mask_cfg["strip_width"],
+        mask_cfg["rotation_interpolation_order"],
+    )
+    if strip is None:
+        return False
+    sampled = strip["sampled"]
+    columns = np.abs(np.arange(sampled.shape[1]) - 0.5 * (sampled.shape[1] - 1))
+    background = _strip_background(sampled, columns >= 0.25 * sampled.shape[1])
+    if background is None:
+        return False
+    _pixels, _level, noise, row_level = background
+    return _strip_is_spike(data_sub, bkg_rms_map, strip, sampled - row_level[:, None], columns <= 1.5, noise)
+
+
 def _detect_trails_sparse_ransac(data_sub, bkg_rms_map, existing_mask, config):
     """Detect intermittent trails using iterative RANSAC on residual candidate points."""
     cfg = config["sparse_ransac_params"]
@@ -950,7 +1066,8 @@ def _detect_trails_sparse_ransac(data_sub, bkg_rms_map, existing_mask, config):
     # ponytail: each rejected model consumes at least min_inliers pixels;
     # without the bounds below a crowded field drains that budget one 1000-trial
     # fit at a time.
-    coords = np.argwhere(residual_mask)
+    coords = candidates = np.argwhere(residual_mask)
+    detect_img = _significance_image(data_sub, bkg_rms_map, existing_mask)
     while trail_idx < max_trails:
         coords = coords[residual_mask[coords[:, 0], coords[:, 1]]]
         if len(coords) < min_inliers:
@@ -980,7 +1097,12 @@ def _detect_trails_sparse_ransac(data_sub, bkg_rms_map, existing_mask, config):
         p1 = inlier_coords[np.argmax(inlier_coords[:, sort_dim])]
         length = np.hypot(*(p1 - p0))
         density = np.count_nonzero(inliers) / max(length, 1.0)
-        if length < min_length or density < min_line_density:
+        if (
+            length < min_length
+            or density < min_line_density
+            or not _denser_than_its_flanks(candidates, p0, p1, np.count_nonzero(inliers), residual_threshold)
+            or _line_is_spike(data_sub, bkg_rms_map, detect_img, p0, p1, config["mask_params"])
+        ):
             residual_mask[inlier_coords[:, 0], inlier_coords[:, 1]] = False
             rejected += 1
             if max_rejected > 0 and rejected >= max_rejected:
@@ -1359,13 +1481,14 @@ def _gate_mask_by_profile(mask, max_half_width=6.0, min_pixels=24):
     return out
 
 
-def _veto_components(mask, data_sub, bkg_rms_map, existing_mask, config, family):
+def _veto_components(mask, data_sub, bkg_rms_map, existing_mask, config, family, limits="mask_params"):
     """Drop whole connected components that are not new trails.
 
     A component the upstream stages already flagged is not a new finding, and a
     component orders of magnitude above the sky is not a trail; components below
     ``min_mask_pixels`` are left to ``_gate_mask_by_profile``. ``config`` is the
-    resolved ``streak_masking`` section. Returns the kept mask and the count of
+    resolved ``streak_masking`` section, and ``limits`` its part that holds the
+    ``max_component_sigma`` to apply. Returns the kept mask and the count of
     components and pixels dropped by the star-trail family veto alone.
     """
     dropped = {"components": 0, "px": 0}
@@ -1376,7 +1499,8 @@ def _veto_components(mask, data_sub, bkg_rms_map, existing_mask, config, family)
     mask_cfg = config["mask_params"]
     judged = sizes >= mask_cfg["min_mask_pixels"]
     judged[0] = False
-    upstream = _too_bright(labeled, n_components, data_sub, bkg_rms_map, mask_cfg["max_component_sigma"], existing_mask)
+    max_sigma = config[limits]["max_component_sigma"]
+    upstream = _too_bright(labeled, n_components, data_sub, bkg_rms_map, max_sigma, existing_mask)
     upstream |= _premasked(labeled, n_components, sizes, existing_mask, mask_cfg["max_premasked_fraction"])
     upstream &= judged
     trail_family = _star_trail_family_members(labeled, n_components, family, config["star_trail_veto"])
@@ -1405,8 +1529,8 @@ def detect_streaks(data_sub, bkg_rms_map, existing_mask, config):
     family = None
     veto_dropped = {"components": 0, "px": 0}
 
-    def _veto(mask):
-        kept, dropped = _veto_components(mask, data_sub, bkg_rms_map, existing_mask, config, family)
+    def _veto(mask, limits="mask_params"):
+        kept, dropped = _veto_components(mask, data_sub, bkg_rms_map, existing_mask, config, family, limits)
         veto_dropped["components"] += dropped["components"]
         veto_dropped["px"] += dropped["px"]
         return kept
@@ -1458,7 +1582,7 @@ def detect_streaks(data_sub, bkg_rms_map, existing_mask, config):
             residual_existing |= existing_mask
         print(f"    [streak] sparse RANSAC pass (t+{time.time() - streak_t0:.1f}s)...")
         sparse_mask = _detect_trails_sparse_ransac(data_sub, bkg_rms_map, residual_existing, config)
-        sparse_mask = _veto(sparse_mask)
+        sparse_mask = _veto(sparse_mask, "sparse_ransac_params")
         if config["profile_accept"]:
             sparse_mask = _gate_mask_by_profile(
                 sparse_mask, max_half_width=mask_cfg["max_support_width"] / 2.0, min_pixels=mask_cfg["min_mask_pixels"]

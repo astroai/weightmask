@@ -261,7 +261,7 @@ class TestVetoThroughTheStage(unittest.TestCase):
         cls.raw = _sidereal_hdu()
         # 8 sigma of this fixture's 5 ADU noise, the same regime as the recall
         # floor's continuous cells. Brighter is *not* safer here: the brightness
-        # veto deletes a trail above max_component_sigma (20), which is the risk
+        # veto deletes a trail above max_component_sigma, which is the risk
         # its own config comment names for a bright satellite.
         peak = 8.0 * 5.0
         cls.body = (

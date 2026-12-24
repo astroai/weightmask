@@ -40,7 +40,8 @@ def _adaptive_extract_threshold(data_sub, bkg_rms_map, existing_mask, base_extra
     return extract_thresh
 
 
-def _run_sep_extract(data_sub, bkg_rms_map, existing_mask, thresh, cfg, segmentation_map=False):
+def _run_sep_extract(data_sub, bkg_rms_map, existing_mask, thresh, cfg):
+    """SEP's catalogue and its segmentation map."""
     return sep.extract(
         data_sub,
         thresh=thresh,
@@ -51,13 +52,24 @@ def _run_sep_extract(data_sub, bkg_rms_map, existing_mask, thresh, cfg, segmenta
         deblend_cont=float(cfg["deblend_cont"]),
         clean=cfg["clean"],
         clean_param=float(cfg["clean_param"]),
-        segmentation_map=segmentation_map,
+        segmentation_map=True,
     )
 
 
 def _elongation(objects):
     with np.errstate(divide="ignore", invalid="ignore"):
         return objects["a"] / np.maximum(objects["b"], 1e-9)
+
+
+def _fits_an_ellipse(objects):
+    """Whether the ellipse of an object's moments describes its pixels.
+
+    A star or a galaxy covers three or more times ``pi a b``. A trail that runs
+    through a bright star is one object with it and covers less, and an ellipse
+    scaled from its moments blanks hundreds of pixels of sky on both sides. Below
+    a thousand pixels no ellipse is large enough for that to matter.
+    """
+    return (objects["npix"] < 1000) | (objects["npix"] >= 2.5 * np.pi * objects["a"] * objects["b"])
 
 
 def _labels_mask(segmap, labels):
@@ -150,7 +162,9 @@ def _detect_objects(data_sub, bkg_rms_map, existing_mask, cfg):
 
     extract_thresh = _adaptive_extract_threshold(d_sub, b_rms, m_in, float(cfg["extract_thresh"]))
     try:
-        seeds = _run_sep_extract(d_sub, b_rms, m_in, float(cfg["seed_thresh_factor"]) * extract_thresh, cfg)
+        seeds, seed_segmap = _run_sep_extract(
+            d_sub, b_rms, m_in, float(cfg["seed_thresh_factor"]) * extract_thresh, cfg
+        )
     except Exception as exc:
         raise StageFailure("objects.seed", exc) from exc
     seed_handoff = (_elongation(seeds) >= max_elongation) if handoff_enabled else np.zeros(len(seeds), dtype=bool)
@@ -161,15 +175,16 @@ def _detect_objects(data_sub, bkg_rms_map, existing_mask, cfg):
         # extract never sees it; its seed footprint carries the handoff.
         seed_a, seed_b = np.maximum(seeds["a"], 1.0), np.maximum(seeds["b"], 1.0)
         seed_k = max(1.5, float(cfg["ellipse_k"]) * 0.8)
-        _apply_vectorized_ellipse_mask(seed_mask, seeds, seed_a, seed_b, seed_k)
-        if np.any(seed_handoff):
-            _apply_vectorized_ellipse_mask(
-                handoff_mask, seeds[seed_handoff], seed_a[seed_handoff], seed_b[seed_handoff], seed_k
-            )
+        seed_labels, elliptic = np.arange(1, len(seeds) + 1), _fits_an_ellipse(seeds)
+        for mask, chosen in ((seed_mask, np.ones(len(seeds), dtype=bool)), (handoff_mask, seed_handoff)):
+            mask |= _labels_mask(seed_segmap, seed_labels[chosen & ~elliptic])
+            chosen = chosen & elliptic
+            if np.any(chosen):
+                _apply_vectorized_ellipse_mask(mask, seeds[chosen], seed_a[chosen], seed_b[chosen], seed_k)
 
     second_pass_mask = seed_mask if m_in is None else seed_mask | m_in
     try:
-        objects, segmap = _run_sep_extract(d_sub, b_rms, second_pass_mask, extract_thresh, cfg, segmentation_map=True)
+        objects, segmap = _run_sep_extract(d_sub, b_rms, second_pass_mask, extract_thresh, cfg)
     except Exception as exc:
         raise StageFailure("objects.main", exc) from exc
     main_handoff = (_elongation(objects) >= max_elongation) if handoff_enabled else np.zeros(len(objects), dtype=bool)
@@ -190,6 +205,7 @@ def _detect_objects(data_sub, bkg_rms_map, existing_mask, cfg):
     object_mask = np.zeros(shape, dtype=bool)
     if len(keep) > 0 or len(handoff) > 0:
         object_mask |= _labels_mask(segmap, labels[~main_handoff])
+        object_mask |= _labels_mask(seed_segmap, 1 + np.flatnonzero(~seed_handoff & ~_fits_an_ellipse(seeds)))
         handoff_mask |= _labels_mask(segmap, labels[main_handoff])
 
         if cfg["dynamic_halo_scaling"]:
@@ -208,12 +224,11 @@ def _detect_objects(data_sub, bkg_rms_map, existing_mask, cfg):
 
         base_k = float(cfg["ellipse_k"])
         keep_scale, handoff_scale = halo_scale(keep), halo_scale(handoff)
-        object_mask = _apply_vectorized_ellipse_mask(
-            object_mask, keep, keep["a"] * keep_scale, keep["b"] * keep_scale, base_k
-        )
-        handoff_mask = _apply_vectorized_ellipse_mask(
-            handoff_mask, handoff, handoff["a"] * handoff_scale, handoff["b"] * handoff_scale, base_k
-        )
+        for mask, objs, scale in ((object_mask, keep, keep_scale), (handoff_mask, handoff, handoff_scale)):
+            elliptic = _fits_an_ellipse(objs)  # the footprint of the others is in the mask already
+            if np.any(elliptic):
+                scaled_a, scaled_b = objs["a"] * scale, objs["b"] * scale
+                _apply_vectorized_ellipse_mask(mask, objs[elliptic], scaled_a[elliptic], scaled_b[elliptic], base_k)
         if cfg["dynamic_halo_scaling"]:
             print(f"    Halo scaling multiplier range: 1.0x to {np.max(keep_scale) if keep_scale.size else 1.0:.2f}x")
 
