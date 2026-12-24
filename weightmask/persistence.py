@@ -4,6 +4,8 @@ import warnings
 
 import numpy as np
 
+from .utils import mad_scatter
+
 
 def _profile_outliers(profile, sigma):
     """True where a 1-D profile exceeds ``sigma`` robust standard deviations."""
@@ -14,10 +16,10 @@ def _profile_outliers(profile, sigma):
         return outliers
     values = profile[finite]
     med = float(np.median(values))
-    mad = 1.4826 * float(np.median(np.abs(values - med)))
-    if not np.isfinite(mad) or mad <= 1e-12:
-        mad = 1e-12
-    outliers[finite] = values > med + float(sigma) * mad
+    scatter = mad_scatter(values, med)
+    if not np.isfinite(scatter):
+        scatter = 0.0
+    outliers[finite] = values > med + float(sigma) * scatter
     return outliers
 
 

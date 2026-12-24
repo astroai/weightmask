@@ -21,6 +21,15 @@ class TestPersistentAxisMask(unittest.TestCase):
         self.assertTrue(bool(np.all(mask[7, :])))
         self.assertFalse(bool(np.all(mask[:, 8])))
 
+    def test_the_medians_of_whole_numbers_are_no_outliers(self):
+        rng = np.random.default_rng(1)
+        frames = [np.rint(rng.normal(100.4, 8.0, (512, 384))) for _ in range(3)]
+        for frame in frames:
+            frame[:, 5] += 4.0
+        mask = persistent_axis_mask(frames, min_other=2)
+        self.assertEqual(np.flatnonzero(mask.all(axis=0)).tolist(), [5])
+        self.assertFalse(np.any(mask.all(axis=1)))
+
     def test_empty_input_raises(self):
         with self.assertRaises(ValueError):
             persistent_axis_mask([])

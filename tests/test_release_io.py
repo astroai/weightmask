@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 import fitsio
 import numpy as np
 import pytest
+from astropy.io import fits
 
 from weightmask.background import sky_to_mesh
 from weightmask.cli import build_persistence_priors, load_configuration, run_pipeline
@@ -646,6 +647,68 @@ def test_persistence_tells_the_amplifiers_of_a_ccd_apart(tmp_path):
     assert [np.flatnonzero(priors[index][0]).tolist() for index in (1, 2)] == [[3], [9]]
     assert list(build_persistence_priors(paths[0], [2], paths[1:])) == [2]
     assert np.array_equal(build_persistence_priors(paths[0], [2], paths[1:])[2], priors[2])
+
+
+@pytest.mark.parametrize("compress", [None, "RICE_1"])
+def test_persistence_reads_compressed_exposures(tmp_path, compress):
+    rng = np.random.default_rng(6)
+    paths = [str(tmp_path / f"{index}.fits.fz") for index in range(3)]
+    for path in paths:
+        image = np.rint(rng.normal(500, 5, (96, 128))).astype(np.int16)
+        image[:, 40] += 60
+        # An image without a CCD name and a table have no prior.
+        with fitsio.FITS(path, "rw", clobber=True) as handle:
+            handle.write(None)
+            handle.write(image, header={"CCDNAME": "C1"}, compress=compress)
+            handle.write(image)
+            handle.write(np.zeros(4, dtype=[("x", "f4")]), header={"CCDNAME": "C1"})
+    priors = build_persistence_priors(paths[0], [1, 2, 3], paths[1:])
+    assert list(priors) == [1]
+    assert np.flatnonzero(priors[1].all(axis=0)).tolist() == [40]
+
+
+def test_a_run_warns_when_an_hdu_has_no_persistence_prior(tmp_path, capsys):
+    paths = [str(tmp_path / f"{index}.fits") for index in range(3)]
+    for path in paths:
+        fitsio.write(path, np.random.default_rng(7).normal(500, 5, (64, 64)).astype("f4"), header={"CCDNAME": "C1"})
+    for others, warned in ((paths[1:2], True), (paths[1:], False)):
+        assert run_pipeline([paths[0], "-o", str(tmp_path / "w.fits"), "--persistence", *others]) == 0
+        assert ("no prior for 1 HDU(s)" in capsys.readouterr().out) is warned
+
+
+def test_products_do_not_repeat_the_unit_or_the_blank_value_of_the_image(tmp_path):
+    source = tmp_path / "science.fits"
+    image = np.random.default_rng(8).normal(500, 5, (64, 64)).astype(np.int16)
+    fitsio.write(str(source), image, header={"BUNIT": "ELECTRONS", "BLANK": -32768, "OBJECT": "M31"})
+    out = {name: str(tmp_path / f"{name}.fits") for name in ("weight", "mask", "invvar", "sky")}
+    options = ["--output_mask", out["mask"], "--output_invvar", out["invvar"], "--output_sky", out["sky"]]
+    assert run_pipeline([str(source), "-o", out["weight"], "--individual_masks", *options]) == 0
+    for path in tmp_path.glob("*.fits"):
+        header = fits.getheader(path)
+        if path != source:
+            assert header["OBJECT"] == "M31"
+            assert "BLANK" not in header
+            assert ("BUNIT" in header) is (path.name == "sky.fits"), path.name
+
+
+@pytest.mark.parametrize("option", ["--flat_image", "--badpix_mask"])
+def test_an_auxiliary_hdu_without_an_image_stops_the_run_with_its_name(tmp_path, capsys, option):
+    source, other = str(tmp_path / "science.fits"), str(tmp_path / "other.fits")
+    fitsio.write(source, np.random.default_rng(9).normal(500, 5, (64, 64)).astype(np.float32))
+    fitsio.write(other, None)
+    with fitsio.FITS(other, "rw") as handle:
+        handle.write(np.ones((64, 64), np.uint8))
+    assert run_pipeline([source, "-o", str(tmp_path / "w.fits"), option, other]) == 1
+    output = capsys.readouterr().out
+    assert "holds no 2-D image" in output
+    assert "Traceback" not in output
+
+
+@pytest.mark.parametrize("shape", [(3, 3), (7, 200), (200, 7)])
+def test_an_image_too_small_for_the_sky_mesh_is_refused(shape):
+    # SEP writes past the end of its arrays below 4 pixels.
+    with pytest.raises(ValueError, match="too small"):
+        process_image(np.ones(shape, np.float32), {}, None, {})
 
 
 def test_persistence_construction_releases_each_ccd_after_profiling(tmp_path, monkeypatch):

@@ -1,6 +1,7 @@
 import contextlib
 import io
 import unittest
+import warnings
 
 import numpy as np
 import sep
@@ -18,6 +19,19 @@ from weightmask.process import process_image
 
 
 class TestBackground(unittest.TestCase):
+    def test_the_sky_survives_a_mask_over_more_than_half_of_every_box(self):
+        # SEP then returns a sky of 0 with an RMS of 1, and no error.
+        rng = np.random.default_rng(5)
+        data = rng.normal(1000.0, 10.0, (256, 256)).astype(np.float32)
+        for share in (0.55, 0.7):
+            diagnostics = {}
+            with self.subTest(share=share), warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                sky, rms = estimate_background(data, rng.random(data.shape) < share, {}, diagnostics)
+                np.testing.assert_allclose(sky, 1000.0, atol=1.0)
+                np.testing.assert_allclose(rms, 10.0, rtol=0.05)
+                self.assertNotIn("box_size", diagnostics)
+
     def test_estimate_background(self):
         """Test background estimation."""
         # Create test science data
@@ -61,6 +75,23 @@ class TestBackground(unittest.TestCase):
             diagnostics,
         )
         self.assertEqual(diagnostics.get("fallback"), "global_sep")
+
+    def test_the_empty_border_of_a_mosaic_is_no_crowding(self):
+        yy, xx = np.mgrid[:512, :512]
+        truth = 1000 + 50 * np.sin(xx / 150)
+        data = (truth + np.random.default_rng(2).normal(0, 5, truth.shape)).astype(np.float32)
+        no_data = np.ones(data.shape, dtype=bool)
+        no_data[150:362, 150:362] = False
+        data[no_data] = 0.0
+        diagnostics = {}
+        sky, _ = estimate_background(data, no_data, {"method": "sep"}, diagnostics, no_data=no_data)
+        self.assertGreater(np.mean(no_data), 0.8)
+        self.assertNotIn("fallback", diagnostics)
+        self.assertLess(np.std((sky - truth)[~no_data]), 5)
+
+        crowded = no_data | (np.random.default_rng(3).random(data.shape) < 0.9)
+        estimate_background(data, crowded, {"method": "sep"}, diagnostics, no_data=no_data)
+        self.assertEqual(diagnostics["fallback"], "global_sep")
 
     def test_estimate_background_no_mask(self):
         """Test background estimation with no masked pixels."""

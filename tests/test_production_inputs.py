@@ -268,9 +268,9 @@ class TestCaptureMatchesProduction(unittest.TestCase):
         background_inputs = []
         streak_inputs = []
 
-        def record_background(sci, mask, config, diagnostics=None):
+        def record_background(sci, mask, config, diagnostics=None, no_data=None):
             background_inputs.append(np.array(mask, copy=True))
-            return production_background(sci, mask, config, diagnostics)
+            return production_background(sci, mask, config, diagnostics, no_data)
 
         def record_empty_streak(sci, rms, mask, config):
             streak_inputs.append(np.array(mask, copy=True))

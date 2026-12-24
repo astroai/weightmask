@@ -56,7 +56,7 @@ sep_background:
   auto_box_scaling: true         # shrink the box on small detectors (box_size is the ceiling)
   filter_size: 3                 # SEP mesh-filter width (fw/fh)
   iterations: 2                  # object-mask / background refinement loops; 0 disables them
-  mask_threshold: 0.8            # masked-fraction cut; above this, skip the mesh and use global SEP
+  mask_threshold: 0.8            # above this masked share of the pixels with data, skip the mesh and use global SEP
   max_box_size: 1024             # pixels; largest box tried when a mesh fails
   median_kernel_size: 31         # pixels; kernel if method is median_filter
   smooth_surface_fallback: true  # if SEP fails, fall back rather than crash
@@ -156,7 +156,7 @@ streak_masking:
     strip_width: 80              # pixels; stamp width for the profile
     profile_sigma_threshold: 1.5 # grow the mask where the cross-trail profile exceeds this
     profile_percentile: 72.0     # robust level of that profile
-    rotation_interpolation_order: 1  # ndimage rotate order (1 = bilinear)
+    rotation_interpolation_order: 1  # how the strip is sampled: 1 = bilinear, 0 = nearest pixel
     padding: 2                   # pixels; extra margin around the refined strip
     min_mask_pixels: 24          # reject trails with fewer pixels than this
     min_row_hits: 4              # along-trail occupancy gate

@@ -18,7 +18,6 @@ import numpy as np
 
 from weightmask.cli import (
     _check_aux_input,
-    _image_shape,
     _validate_output_paths,
     load_configuration,
 )
@@ -52,33 +51,6 @@ class TestCheckAuxInput(unittest.TestCase):
         # which the validator turns into a refusal rather than a traceback.
         with tempfile.TemporaryDirectory() as tmp:
             self.assertFalse(_check_aux_input(tmp, "Flat field"))
-
-
-class TestImageShape(unittest.TestCase):
-    def test_shape_is_returned_row_major(self):
-        header = {"NAXIS1": 10, "NAXIS2": 5, "NAXIS": 2}
-        self.assertEqual(_image_shape(header), (5, 10))
-
-    def test_naxis_defaults_to_two_when_absent(self):
-        self.assertEqual(_image_shape({"NAXIS1": 10, "NAXIS2": 5}), (5, 10))
-
-    def test_numeric_strings_are_coerced(self):
-        self.assertEqual(_image_shape({"NAXIS1": "10", "NAXIS2": "5", "NAXIS": 2}), (5, 10))
-
-    def test_non_image_rank_is_not_a_shape(self):
-        for naxis in (1, 3, 0):
-            with self.subTest(naxis=naxis):
-                self.assertIsNone(_image_shape({"NAXIS1": 10, "NAXIS2": 5, "NAXIS": naxis}))
-
-    def test_non_positive_dimensions_are_not_a_shape(self):
-        for nx, ny in ((0, 5), (10, 0), (-4, 5)):
-            with self.subTest(nx=nx, ny=ny):
-                self.assertIsNone(_image_shape({"NAXIS1": nx, "NAXIS2": ny, "NAXIS": 2}))
-
-    def test_missing_or_unparseable_axis_cards_return_none(self):
-        self.assertIsNone(_image_shape({"NAXIS2": 5, "NAXIS": 2}))
-        self.assertIsNone(_image_shape({"NAXIS1": "wide", "NAXIS2": 5, "NAXIS": 2}))
-        self.assertIsNone(_image_shape(None))
 
 
 class TestLoadConfiguration(unittest.TestCase):

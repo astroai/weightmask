@@ -239,7 +239,7 @@ class TestValidateConfig(unittest.TestCase):
             (("sep_objects", "deblend_cont"), 1.1),
             (("streak_masking", "houghpeak_params", "min_votes"), -1),
             (("streak_masking", "contour_params", "area_cut"), -1.0),
-            (("streak_masking", "mask_params", "rotation_interpolation_order"), 6),
+            (("streak_masking", "mask_params", "rotation_interpolation_order"), 2),
             (("streak_masking", "mask_params", "min_mask_pixels"), -1),
             (("streak_masking", "sparse_ransac_params", "max_trials"), -1),
             (("variance", "epsilon"), 0.0),
@@ -559,6 +559,30 @@ class TestReconstructSkyCLI(unittest.TestCase):
             self.assertEqual(rec.shape, sky.shape)
             self.assertNotIn("SKYMESH", {str(k).upper() for k in hdr.keys()})
             self.assertLess(float(np.max(np.abs(rec - sky))), 0.05)
+
+    def test_a_mesh_sky_written_by_a_run_rebuilds_the_full_sky(self):
+        rng = np.random.default_rng(2)
+        ramp = np.linspace(0.0, 60.0, 160, dtype=np.float32)
+        with tempfile.TemporaryDirectory() as tmp, _working_directory(tmp):
+            with fitsio.FITS("science.fits", "rw", clobber=True) as science:
+                for number in (1, 2):
+                    data = 1000.0 * number + ramp + rng.normal(0.0, 5.0, (128, 160))
+                    science.write(data.astype(np.float32))
+            for sky_format in ("full", "mesh"):
+                with open(f"{sky_format}.yml", "w") as stream:
+                    stream.write(f"sep_background:\n  box_size: 32\noutput_params:\n  sky_format: {sky_format}\n")
+                outputs = ["-o", f"{sky_format}.weight.fits", "--output_sky", f"{sky_format}.sky.fits"]
+                self.assertEqual(run_pipeline(["science.fits", "--config", f"{sky_format}.yml", *outputs]), 0)
+            self.assertEqual(reconstruct_sky_main(["mesh.sky.fits", "-o", "rebuilt.fits"]), 0)
+            with (
+                fitsio.FITS("full.sky.fits") as full,
+                fitsio.FITS("mesh.sky.fits") as mesh,
+                fitsio.FITS("rebuilt.fits") as rebuilt,
+            ):
+                for name in ("SKY_HDU0", "SKY_HDU1"):
+                    self.assertTrue(mesh[name].read_header()["SKYMESH"])
+                    self.assertLess(mesh[name].read().size, 100)
+                    np.testing.assert_allclose(rebuilt[name].read(), full[name].read(), atol=0.5)
 
     def test_reconstruct_sky_missing_output_flag(self):
         with self.assertRaises(SystemExit) as cm:

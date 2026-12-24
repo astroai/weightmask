@@ -7,7 +7,7 @@ import numpy as np
 from scipy.ndimage import label, median_filter, uniform_filter
 
 from .config import section_config
-from .utils import nan_reduce, rms_valid_mask
+from .utils import mad_scatter, nan_reduce, rms_valid_mask
 
 
 def global_median(flat_data):
@@ -203,8 +203,7 @@ def detect_dark_hot_pixels(dark_data, config):
     # ponytail: one global median/MAD assumes a uniform dark pedestal and a
     # healthy majority; use per-amplifier/local baselines for structured darks.
     center = np.median(values)
-    scatter = 1.4826 * np.median(np.abs(values - center))
-    threshold = center + hot_sigma * scatter
+    threshold = center + hot_sigma * mad_scatter(values, center)
     return (~valid) | (dark_data > threshold)
 
 
@@ -415,19 +414,19 @@ def detect_non_illuminated(shape, header):
     """Complement of the header DATASEC illuminated rectangle as a bool mask.
 
     MegaCam frames carry per-HDU overscan/prescan strips outside DATASEC
-    (e.g. 2112x4644 with DATASEC '[33:2080,1:4612]'). The parsed rectangle is
-    clamped to the image and must overlap CCDSIZE when present; otherwise the
-    header is treated as non-MegaCam and an all-False mask is returned, i.e.
-    no behavior change. Malformed or missing sections never raise.
+    (e.g. 2112x4644 with DATASEC '[33:2080,1:4612]'). The parsed rectangle must
+    lie inside the image and cover more than half of it, or the card describes
+    another array, such as the frame before it was trimmed or one CCD of a mosaic,
+    and must overlap CCDSIZE when present; otherwise an all-False mask is
+    returned. Malformed or missing sections never raise.
     """
     h, w = shape
     illum = parse_section(header.get("DATASEC")) if header is not None else None
     if illum is None:
         return np.zeros(shape, dtype=bool)
     r0, r1, c0, c1 = illum
-    r0, r1 = max(r0, 0), min(r1, h)
-    c0, c1 = max(c0, 0), min(c1, w)
-    if r1 <= r0 or c1 <= c0:
+    if r0 < 0 or c0 < 0 or r1 > h or c1 > w or 2 * (r1 - r0) * (c1 - c0) <= h * w:
+        print(f"    WARNING: DATASEC {header.get('DATASEC')} does not fit the image of {w} x {h} pixels; ignored.")
         return np.zeros(shape, dtype=bool)
     ccd = parse_section(header.get("CCDSIZE"))
     if ccd is not None:

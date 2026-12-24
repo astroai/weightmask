@@ -342,7 +342,8 @@ CONFIG_SCHEMA = {
             "strip_width": _POSITIVE_INTEGER,
             "profile_sigma_threshold": _POSITIVE,
             "profile_percentile": _PERCENTILE,
-            "rotation_interpolation_order": _integer(0, 5),
+            # A spline of a higher order spreads the NaN of a masked pixel over the whole image.
+            "rotation_interpolation_order": _integer(0, 1),
             "padding": _NONNEGATIVE_INTEGER,
             "min_mask_pixels": _POSITIVE_INTEGER,
             "min_row_hits": _POSITIVE_INTEGER,

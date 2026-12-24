@@ -19,9 +19,9 @@ class TestElongatedSkyHandoff(unittest.TestCase):
         data[58:62, 20:100] = 40.0
         seen = []
 
-        def record(sci, mask, config, diagnostics=None):
+        def record(sci, mask, config, diagnostics=None, no_data=None):
             seen.append(np.array(mask, copy=True))
-            return estimate_background(sci, mask, config, diagnostics)
+            return estimate_background(sci, mask, config, diagnostics, no_data)
 
         cfg = default_config()
         cfg["streak_masking"]["enable"] = False

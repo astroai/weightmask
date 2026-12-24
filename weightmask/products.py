@@ -109,7 +109,7 @@ _COMPRESSION_HEADER_KEYS = (
     "ZBLANK",
     "ZSIMPLE",
     "ZCMPTYPE",
-    "ZNAXIS",
+    "BLANK",
     "ZBITPIX",
     "ZDITHER0",
 )
@@ -123,7 +123,8 @@ def strip_compression_keywords(header):
     ``BITPIX`` (and the ``Z*`` tile-compression cards) must not be copied,
     otherwise fitsio applies the compression scaling to the already-scaled
     output values -- e.g. a [0,1] weight map came back offset by ``BZERO=32668``
-    when the input was fpacked.
+    when the input was fpacked. ``BLANK`` names the stored integer that means "undefined"
+    in the input; in a uint16 mask, -32768 is a good pixel.
 
     Cards without a keyword go too: Hubble headers use them as section titles,
     and fitsio reads their name as None.
@@ -135,6 +136,7 @@ def strip_compression_keywords(header):
         if (
             not key
             or key in _COMPRESSION_HEADER_KEYS
+            or key.startswith("ZNAXIS")
             or key.startswith("ZTILE")
             or key.startswith("ZNAME")
             or key.startswith("ZVAL")
@@ -144,11 +146,16 @@ def strip_compression_keywords(header):
 
 
 def header_with_contract_metadata(header, artifact_type: str, *, mask: bool = False, semantics: str | None = None):
-    """Copy a FITS-style header and add portable Wave 5 contract metadata."""
+    """Copy a FITS-style header and add portable Wave 5 contract metadata.
+
+    ``BUNIT`` is the unit of the image: the sky has the same, a mask or a weight does not.
+    """
     try:
         output_header = dict(header or {})
     except (TypeError, ValueError):
         output_header = {}
+    if semantics != "background_adu":
+        output_header.pop("BUNIT", None)
     metadata = ArtifactMetadata(
         artifact_type,
         ProducerMetadata(version=__version__),
@@ -370,6 +377,8 @@ class ProductPublication:
                     if str(header.get("WMVERS", "")) != CONTRACT_VERSION or not header.get("WMART"):
                         raise ValueError("output product contract metadata is missing or inconsistent")
                     shape = tuple(item.get_dims())
+                    if str(header["WMART"]).strip() == "sky_mesh":
+                        shape = (header["SKYH"], header["SKYW"])  # of the sky that it stands for
                     name = str(header.get("EXTNAME", "")).strip()
                     if not name:
                         raise ValueError("output product EXTNAME is missing")

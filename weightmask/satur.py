@@ -164,10 +164,14 @@ def _estimate_effective_full_scale(sci_data, sci_hdr, config, finite_data):
     if np.issubdtype(sci_data.dtype, np.integer):
         candidates.append(float(np.iinfo(sci_data.dtype).max))
 
-    data_max = float(np.max(finite_data)) if finite_data.size > 0 else 0.0
     positive = [value for value in candidates if np.isfinite(value) and value > 0]
-    # Prefer the smallest plausible scale that still safely clears the current data range.
-    plausible = [value for value in positive if value >= max(data_max, 1.0) * 0.75]
+    # Prefer the smallest scale that hardly any pixel lies far above. A few always may: hot pixels, cosmic
+    # rays and pixels that were divided by a small flat.
+    plausible = [
+        value
+        for value in positive
+        if np.count_nonzero(finite_data > value / 0.75) <= 0.1 * np.count_nonzero(finite_data > value * 0.75)
+    ]
     effective = min(plausible) if plausible else max(positive)
     return float(effective), advisory
 
@@ -192,6 +196,31 @@ def _estimate_plateau_tail(finite_data, effective_full_scale, hist_params):
         return None, 0
     plateau_index = int(qualifying[-1])
     return float(levels[plateau_index]), int(counts[plateau_index])
+
+
+def _pile_up_start(finite_data, effective_full_scale, hist_params):
+    """Lower end of a pile-up of pixels near full scale, or None.
+
+    The division by the flat and the subtraction of the sky spread the saturated pixels over a few percent.
+    The light of stars gives fewer and fewer pixels towards full scale, so a bin of 2% of it that holds
+    five times as many pixels as the mean of the three below it is saturated.
+    """
+    width = 0.02 * effective_full_scale
+    first = hist_params["guard_fraction"] * effective_full_scale - 3 * width
+    if finite_data.size == 0 or np.median(finite_data) >= first:
+        return None  # the sky itself lies there
+    n_bins = int(np.ceil((hist_params["max_upper_factor"] * effective_full_scale - first) / width))
+    edges = first + width * np.arange(n_bins + 1)
+    counts = _tail_histogram(finite_data, edges)[0].astype(float)
+    below = np.convolve(counts, [0, 1 / 3, 1 / 3, 1 / 3])[: counts.size]
+    piled = (counts >= _MIN_CLUMP_PIXELS) & (counts >= 5 * np.maximum(below, 1))
+    piled[:3] = False
+    if not np.any(piled):
+        return None
+    lowest = int(np.flatnonzero(piled)[-1])
+    while piled[lowest - 1]:
+        lowest -= 1
+    return float(np.min(finite_data[finite_data >= edges[lowest]]))
 
 
 def _choose_saturation_level(hist_level, plateau_level, plateau_support, effective_full_scale, advisory, hist_params):
@@ -247,6 +276,11 @@ def detect_saturated_pixels(sci_data, sci_hdr, config):
     saturation_level, sat_method_used = _choose_saturation_level(
         hist_level, plateau_level, plateau_support, effective_full_scale, advisory, hist_params
     )
+    pile_up = _pile_up_start(finite_data, effective_full_scale, hist_params)
+    if pile_up is not None and pile_up < saturation_level:
+        # A repeated value is often the top of the pile-up, where an archive clips it. The header's level
+        # can lie above all of it once the sky is subtracted.
+        saturation_level, sat_method_used = pile_up, "pile-up"
     if sat_method_used == "default guarded fallback":
         print(f"  WARNING: Falling back to guarded full-scale saturation level: {saturation_level:.1f} ADU.")
     saturation_level = float(saturation_level)

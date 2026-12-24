@@ -1,3 +1,4 @@
+import threading
 from typing import NamedTuple
 
 import numpy as np
@@ -40,20 +41,42 @@ def _adaptive_extract_threshold(data_sub, bkg_rms_map, existing_mask, base_extra
     return extract_thresh
 
 
+_SEP_LIMITS = threading.Lock()  # they belong to the process, and HDUs run in threads
+
+
 def _run_sep_extract(data_sub, bkg_rms_map, existing_mask, thresh, cfg):
     """SEP's catalogue and its segmentation map."""
-    return sep.extract(
-        data_sub,
-        thresh=thresh,
-        err=bkg_rms_map,
-        mask=existing_mask,
-        minarea=cfg["min_area"],
-        deblend_nthresh=cfg["deblend_nthresh"],
-        deblend_cont=float(cfg["deblend_cont"]),
-        clean=cfg["clean"],
-        clean_param=float(cfg["clean_param"]),
-        segmentation_map=True,
-    )
+
+    def extract():
+        return sep.extract(
+            data_sub,
+            thresh=thresh,
+            err=bkg_rms_map,
+            mask=existing_mask,
+            minarea=cfg["min_area"],
+            deblend_nthresh=cfg["deblend_nthresh"],
+            deblend_cont=float(cfg["deblend_cont"]),
+            clean=cfg["clean"],
+            clean_param=float(cfg["clean_param"]),
+            segmentation_map=True,
+        )
+
+    try:
+        return extract()
+    except Exception as exc:
+        if "pixel buffer full" not in str(exc) and "deblending overflow" not in str(exc):
+            raise
+    # SEP holds 300,000 pixels of unfinished objects and 1024 parts of one object. A nebula, a cluster or a
+    # large galaxy can have more. The larger buffer takes 40 bytes per pixel of the image, so it does not stay.
+    with _SEP_LIMITS:
+        pixels, parts = sep.get_extract_pixstack(), sep.get_sub_object_limit()
+        try:
+            sep.set_extract_pixstack(max(pixels, data_sub.size))
+            sep.set_sub_object_limit(max(parts, 65536))
+            return extract()
+        finally:
+            sep.set_extract_pixstack(pixels)
+            sep.set_sub_object_limit(parts)
 
 
 def _elongation(objects):
