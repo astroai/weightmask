@@ -336,6 +336,16 @@ class TestDipRepair(unittest.TestCase):
         self.assertTrue(bool((out[dip] > 900).all()))  # overshoot filled from neighbor sky
         self.assertTrue(bool((out[blank] == -5.0).all()))  # blanks never touched
 
+    def test_a_dip_with_a_low_border_gets_the_median_sky(self):
+        sky = np.full((100, 100), 1000.0)
+        yy, xx = np.mgrid[:100, :100]
+        distance = np.hypot(xx - 50, yy - 50)
+        sky[distance < 12] = 300.0  # the border of the dip is low too, so its neighbours do not fit the data
+        sky[distance < 8] = -200.0
+        rms = np.full(sky.shape, 10.0)
+        out = _repair_negative_dips(sky, np.full(sky.shape, 1000.0), rms, np.zeros(sky.shape, bool), 5.0, 0.05)
+        np.testing.assert_array_equal(out, np.where(distance < 8, 1000.0, sky))
+
     def test_over_the_cap_the_map_is_untouched(self):
         cap_sky = np.full((50, 50), -10.0)
         cap_data = np.full((50, 50), 1000.0, dtype=np.float32)

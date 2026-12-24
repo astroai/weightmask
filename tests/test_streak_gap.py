@@ -6,11 +6,37 @@ from unittest.mock import patch
 import numpy as np
 
 from weightmask.config import section_config
-from weightmask.streaks import _largest_contiguous_run, _refine_trail_mask
+from weightmask.streaks import _contour_candidates, _largest_contiguous_run, _refine_trail_mask, _too_bright
 
 
 def _mask_cfg(**overrides):
     return section_config("streak_masking", {"mask_params": overrides})["mask_params"]
+
+
+class TestCandidatesAndComponents(unittest.TestCase):
+    def test_a_contour_candidate_lies_along_its_bar(self):
+        yy, xx = np.mgrid[:300, :400] - np.array([150.0, 200.0])[:, None, None]
+        config = section_config("streak_masking")
+        for angle in (0, 25, 90, 150):
+            with self.subTest(angle=angle):
+                along = np.array([np.cos(np.radians(angle)), np.sin(np.radians(angle))])
+                bar = (np.abs(xx * along[1] - yy * along[0]) < 3) & (np.abs(xx * along[0] + yy * along[1]) < 100)
+                (found,) = _contour_candidates(20.0 * bar, None, np.ones(bar.shape), config)
+                (x0, y0), (x1, y1) = found["clipped_endpoints"]
+                self.assertLess(abs((x1 - x0) * along[1] - (y1 - y0) * along[0]), 6)
+                self.assertGreater(abs((x1 - x0) * along[0] + (y1 - y0) * along[1]), 199)
+                self.assertLess(np.sin(np.radians(abs(found["angle_deg"] - angle))), 0.02)
+
+    def test_masked_stars_do_not_make_a_component_too_bright(self):
+        labeled = np.zeros((40, 60), dtype=int)
+        labeled[20:23, 5:55] = 1
+        image = np.where(labeled, 5.0, 0.0)
+        star = np.zeros(labeled.shape, dtype=bool)
+        star[15:28, 20:30] = True
+        image[star] = 500.0
+        arguments = (labeled, 1, image, np.ones(labeled.shape), 50.0)
+        self.assertTrue(_too_bright(*arguments, None)[1])
+        self.assertFalse(_too_bright(*arguments, star)[1])
 
 
 class TestGapTolerantStreakSupport(unittest.TestCase):

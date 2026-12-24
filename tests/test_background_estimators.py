@@ -211,6 +211,16 @@ class TestEstimateSmoothSurface(unittest.TestCase):
         self.assertGreater(float(np.median(rms_map)), 0.0)
         self.assertLess(float(np.median(rms_map)), 3.0)
 
+    def test_a_twisted_surface_is_followed_and_its_rms_ignores_stars(self):
+        rng = np.random.default_rng(8)
+        yy, xx = np.indices((96, 64)) / 100.0
+        surface = 1000.0 + 90.0 * xx * yy - 40.0 * xx**2
+        data = surface + rng.normal(0.0, 1.5, surface.shape)
+        data.ravel()[::50] += 30.0
+        bkg_map, rms_map = _estimate_smooth_surface(data.astype(np.float32), np.zeros(data.shape, dtype=bool))
+        self.assertLess(np.std(bkg_map - surface), 0.3)
+        self.assertAlmostEqual(float(rms_map[0, 0]), 1.5, delta=0.15)
+
     def test_masked_and_non_finite_pixels_are_excluded_from_the_fit(self):
         rng = np.random.default_rng(6)
         yy, xx = np.indices((64, 64), dtype=np.float64)
