@@ -116,7 +116,11 @@ five of them with their own flats and masks. Trails were identified by eye.
   that protects stars measures how sharp they are on the image itself, and allows for noise when
   they are sharper than 2.4 pixels FWHM. On a crowded ZTF frame with stars of 1.7 pixels, whose
   stars are confirmed by a second epoch, `CR` goes from 18,954 pixels to 79; on a Hubble
-  WFC3/IR frame from 3,908 to 421, most of them on or beside bad pixels.
+  WFC3/IR frame from 3,908 to 421, most of them on or beside bad pixels. Where cosmic rays
+  outnumber the stars each bright peak is judged by itself: on two Hubble ACS exposures 18 of
+  235 bright stars lose their peak, not 69.
+- Half of a bright trail no longer goes missing where it passes a very bright star. Of two
+  fitted lines the narrower one won even when it covered only half as much of the trail.
 - The inverse variance of a sky-subtracted frame follows the light that was subtracted. It
   depended on what was left of the sky, and overrated the noise by up to a factor of 3 in
   parts of a MegaCam CCD.

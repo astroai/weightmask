@@ -2,9 +2,10 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+from scipy.ndimage import maximum_filter
 
 from weightmask.config import configuration_errors, default_config
-from weightmask.cosmics import _fwhm_from_stars, _get_psf_peakiness, detect_cosmic_rays
+from weightmask.cosmics import _bright_peaks, _fwhm_from_stars, _get_psf_peakiness, detect_cosmic_rays
 from weightmask.errors import StageFailure
 
 
@@ -146,12 +147,29 @@ class TestCosmics(unittest.TestCase):
     def test_the_sharpness_of_the_stars_is_measured_unless_cosmic_rays_outnumber_them(self):
         frame, sky, rms, light = self._sharp_stars()
         free = np.zeros(frame.shape, dtype=bool)
-        self.assertAlmostEqual(_fwhm_from_stars(frame, sky, rms, free), 1.7, delta=0.15)
+        self.assertAlmostEqual(_fwhm_from_stars(*_bright_peaks(frame, sky, rms, free)), 1.7, delta=0.15)
         rows, cols = np.nonzero(light < 1.0)
         frame[rows[::20], cols[::20]] += 5000.0
-        self.assertIsNone(_fwhm_from_stars(frame, sky, rms, free))
-        self.assertIsNone(_fwhm_from_stars(sky, sky, rms, free))
-        self.assertIsNone(_fwhm_from_stars(frame, None, rms, free))
+        self.assertIsNone(_fwhm_from_stars(*_bright_peaks(frame, sky, rms, free)))
+        self.assertIsNone(_fwhm_from_stars(*_bright_peaks(sky, sky, rms, free)))
+
+    def test_most_sharp_stars_are_kept_among_more_cosmic_rays(self):
+        frame, sky, rms, light = self._sharp_stars(number=40)
+        galaxy = 2500.0 * np.exp(-0.5 * (np.hypot(*(np.indices(frame.shape) - 250.0)) / 25.0) ** 2)
+        frame += galaxy.astype(np.float32)
+        rows, cols = np.nonzero(light < 1.0)
+        chosen = np.random.default_rng(6).permutation(rows.size)[:200]
+        rows, cols = np.append(rows[chosen], 250), np.append(cols[chosen], 250)
+        frame[rows, cols] += 6000.0
+        frame[rows, cols + 1] += 3000.0
+
+        mask = self._detect(frame, sky, rms)
+
+        self.assertTrue(mask[250, 250])
+        self.assertGreater(np.mean(mask[rows, cols]), 0.95)
+        bright = (light == maximum_filter(light, 3)) & (light > 1000.0)
+        self.assertGreater(np.count_nonzero(bright), 20)
+        self.assertLess(np.mean(mask[bright]), 0.5)  # 0.96 when only the width guess protects them
 
     def test_a_subtracted_sky_changes_nothing(self):
         frame, sky, rms, _light = self._sharp_stars(fwhm=3.5)

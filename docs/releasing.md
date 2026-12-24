@@ -54,6 +54,7 @@ login at
 | `931329p` | a very bright real trail over ccd00 to ccd04, and the bright stars of the Orion nebula |
 | `3015869p` | a real trail fainter than the noise of a pixel on ccd06, ccd14, ccd23, ccd31 and ccd32 |
 | `3092612p` | two real trails in the u band, one of them at the limit of 1 sky RMS |
+| `2785842p` | a bright real trail that passes a very bright star on ccd26 |
 | `2514827p`, `2780860p` | bright stars whose diffraction spikes are not trails (#80) |
 | `2813842p` | the reflection ghost of a very bright star in the z band |
 | `1851960p` | bad tracking: every star is a dash, which is not a trail |
@@ -81,7 +82,8 @@ used, and the first frames from elsewhere showed six faults. These are public:
 |---|---|
 | ZTF `20200604442106` and `20200604430394`, field 640, zr, ccd 3, quadrant 4 | crowded stars 1.7 pixels wide; `CR` pixels that are in both frames are stars |
 | Hubble WFC3/IR `idnm0xu2q_flt` | stars 1.2 pixels wide, electrons per second, no cosmic rays left |
-| Hubble ACS `jclt78jkq_flc` | header cards without a keyword; its `DQ` value 4096 marks the cosmic rays |
+| Hubble ACS `jclt78jkq_flc` and `jclt78jmq_flc` | header cards without a keyword; the `DQ` value 4096 marks the cosmic rays, which outnumber the stars; a peak that is in both frames is a star or a hot pixel |
+| Hubble WFC3/IR `idq271rbq_flt` | the same with few stars and many hot pixels |
 | a Pan-STARRS stack, in linear flux | the sky is subtracted and there are no cosmic rays |
 | Gemini GMOS `N20170926S0120`, raw | twelve amplifiers that share three CCD names |
 | ESO OmegaCAM, raw | an overscan that no header card gives |

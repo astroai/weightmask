@@ -136,6 +136,13 @@ stars, and more stars than cosmic rays. Below 2.4 pixels FWHM the gate also allo
 noise of the pixels and applies to the second pass. A real hit as faint and as wide as a
 star is then lost.
 
+Where the width cannot be measured, because stars are few or cosmic rays outnumber them,
+each peak above 30 sky RMS is judged by itself. It is a star when there is light on all
+four sides of its 5x5 pixels, and each of its 3x3 pixels rises above the faintest of the
+5x5 by at least 5% of what the peak does. On two Hubble ACS exposures this lets 0.4% of
+the bright hits go. Some stars sharper than 2 pixels FWHM are still lost: where the
+pipeline of the camera flags cosmic rays, prefer its flags.
+
 The charge of a hit diffuses into the pixels beside it (0.4 to 0.5 pixel sigma in
 a thick CCD). Two settings follow from that. `objlim` compares the Laplacian of a
 pixel with the fine structure around it, and a high value takes such a hit for a
