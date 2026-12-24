@@ -9,7 +9,7 @@ from scipy.ndimage import gaussian_filter, map_coordinates
 
 from . import MASK_DTYPE, QUALITY_BITS
 from .background import estimate_background, sky_to_mesh
-from .bad import compute_flat_bad_mask, detect_non_illuminated
+from .bad import compute_flat_bad_mask, detect_blanked_pixels, detect_non_illuminated
 from .config import resolve_config
 from .cosmics import detect_cosmic_rays
 from .objects import detect_objects
@@ -223,9 +223,10 @@ def process_image(
         if badpix_mask is not None:
             bad_mask = bad_mask | badpix_mask
         nodata_mask = ~np.isfinite(sci_data_full) | detect_non_illuminated(sci_shape, sci_hdr)
+        nodata_mask |= detect_blanked_pixels(sci_data_full, config["no_data"], nodata_mask | bad_mask)
         n_nodata = int(np.count_nonzero(nodata_mask))
         if n_nodata:
-            print(f"    Masking {n_nodata} non-finite or non-illuminated pixels NO_DATA.")
+            print(f"    Masking {n_nodata} non-finite, non-illuminated or blanked pixels NO_DATA.")
     final_mask_int[bad_mask] |= QUALITY_BITS["BAD"]
     final_mask_int[nodata_mask] |= QUALITY_BITS["NO_DATA"]
 

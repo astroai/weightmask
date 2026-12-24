@@ -173,6 +173,7 @@ class TestValidateConfig(unittest.TestCase):
         consumers = {
             "flat_masking": ("bad.py", "mef.py"),
             "dark_masking": ("bad.py", "mef.py"),
+            "no_data": ("bad.py",),
             "saturation": ("satur.py", "process.py"),
             "sep_background": ("background.py", "process.py"),
             "cosmic_ray": ("cosmics.py", "process.py"),
@@ -195,6 +196,7 @@ class TestValidateConfig(unittest.TestCase):
         paths = [
             ("flat_masking",),
             ("dark_masking",),
+            ("no_data",),
             ("saturation",),
             ("saturation", "histogram_params"),
             ("sep_background",),

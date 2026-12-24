@@ -315,6 +315,35 @@ def parse_section(section):
     return (min(y1, y2) - 1, max(y1, y2), min(x1, x2) - 1, max(x1, x2))
 
 
+def detect_blanked_pixels(sci_data, config, exclude=None):
+    """Pixels that hold 0 although the sky is well above 0, as a bool mask.
+
+    Archives write 0 into the dead columns, dead spots and lost readouts of a
+    calibrated frame; scaled integers can read back as 1e-11 instead. In a
+    sky-subtracted or very faint frame 0 is an ordinary value: nothing is masked
+    unless the median of the other pixels stands at least ``zero_sky_sigma`` times
+    their robust scatter above 0.
+    """
+    none = np.zeros(sci_data.shape, dtype=bool)
+    threshold = section_config("no_data", config)["zero_sky_sigma"]
+    usable = np.isfinite(sci_data)
+    if exclude is not None:
+        usable &= ~exclude
+    values = sci_data[usable]
+    if threshold == 0 or values.size == 0:
+        return none
+    values = values[:: max(1, values.size // 100000)].astype(np.float64)
+    tolerance = 1e-6 * np.percentile(np.abs(values), 99)
+    values = values[np.abs(values) > tolerance]
+    if values.size == 0:
+        return none
+    level = np.median(values)
+    scatter = 1.4826 * np.median(np.abs(values - level))
+    if scatter == 0 or level < threshold * scatter:
+        return none
+    return usable & (np.abs(sci_data) <= tolerance)
+
+
 def detect_non_illuminated(shape, header):
     """Complement of the header DATASEC illuminated rectangle as a bool mask.
 

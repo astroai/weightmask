@@ -14,7 +14,7 @@ measurement, forced photometry, profile fitting, difference imaging). See `docs/
 
 ## Contract
 
-- Canonical YAML config surface: `flat_masking`, `dark_masking`, `saturation`,
+- Canonical YAML config surface: `flat_masking`, `dark_masking`, `no_data`, `saturation`,
   `sep_background`, `cosmic_ray`, `sep_objects`, `streak_masking`, `variance`,
   `confidence_params`, `output_params`.
 - NumPy array/header contract with named quality bits (`QualityBit`, 7 bits
@@ -29,7 +29,7 @@ measurement, forced photometry, profile fitting, difference imaging). See `docs/
   elongated-contour morphology, trail-aligned strip refinement, brightness and
   pre-masked vetoes, profile width gate, and conditional sparse RANSAC).
 - Frangi comparison lives in `benchmarks/frangi_legacy.py` — not in the package.
-- Bad pixels from flats, non-finite science pixels and DATASEC-exterior regions (`NO_DATA`), saturation/bleed
+- Bad pixels from flats, non-finite and blanked (0) science pixels and DATASEC-exterior regions (`NO_DATA`), saturation/bleed
   trails, cosmic rays, objects, and linear streaks.
 
 ## Benchmarks (statistics-principled)
