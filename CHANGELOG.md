@@ -108,6 +108,12 @@ five of them with their own flats and masks. Trails were identified by eye.
 - Good pixels beside a dead column are no longer taken for cosmic rays when the
   column is not masked as `BAD`, for instance without a flat.
 - L.A.Cosmic gets the saturation level in electrons, as it expects, and not in ADU.
+- Files of other cameras that stopped the run after all its work. Header cards without a
+  keyword (Hubble) are skipped. In a file with images named `SCI` only those are
+  processed, not the errors and quality flags beside them. Images that share a
+  `CCDNAME`, one per amplifier (raw Gemini GMOS), get the HDU index in their `EXTNAME`,
+  and `--persistence` tells them apart. A missing output directory is reported at the
+  start.
 - With a flat, the weights no longer step between the two amplifiers of a CCD. A
   flat in counts steps there by the ratio of the two true gains (up to 3.6% on
   CFHT MegaCam); the noise of the calibrated sky does not. The step went into the

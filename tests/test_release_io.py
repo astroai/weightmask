@@ -632,6 +632,22 @@ def test_persistence_requires_distinct_exposures_and_accepts_later_compatible_hd
     assert np.all(prior[0][:, 7])
 
 
+def test_persistence_tells_the_amplifiers_of_a_ccd_apart(tmp_path):
+    shape = (32, 24)
+    paths = [str(tmp_path / f"{index}.fits") for index in range(3)]
+    for path in paths:
+        fitsio.write(path, None)
+        with fitsio.FITS(path, "rw") as handle:
+            for column in (3, 9):
+                image = np.zeros(shape, np.float32)
+                image[:, column] = 20
+                handle.write(image, header={"CCDNAME": "C1"})
+    priors = build_persistence_priors(paths[0], [1, 2], paths[1:])
+    assert [np.flatnonzero(priors[index][0]).tolist() for index in (1, 2)] == [[3], [9]]
+    assert list(build_persistence_priors(paths[0], [2], paths[1:])) == [2]
+    assert np.array_equal(build_persistence_priors(paths[0], [2], paths[1:])[2], priors[2])
+
+
 def test_persistence_construction_releases_each_ccd_after_profiling(tmp_path, monkeypatch):
     source = tmp_path / "science.fits"
     shape = (32, 24)

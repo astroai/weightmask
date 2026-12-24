@@ -4,8 +4,20 @@ import re
 import numpy as np
 
 
+def _extname(hdu) -> str:
+    try:
+        name = hdu.get_extname()
+    except Exception:
+        return ""
+    return name.strip().upper() if isinstance(name, str) else ""
+
+
 def image_hdus(hdul, hdu=None) -> list:
-    """Indices of the 2-D image HDUs of ``hdul`` (only ``hdu``, if given); [] with a message if none."""
+    """Indices of the 2-D image HDUs of ``hdul`` (only ``hdu``, if given); [] with a message if none.
+
+    A file with extensions named SCI keeps its errors, quality flags and distortion
+    tables in the other images (ERR, DQ, VAR, D2IMARR, ...), so only SCI is returned.
+    """
     if hdu is not None:
         if not 0 <= hdu < len(hdul):
             print(f"ERROR: Specified HDU {hdu} not found.")
@@ -32,6 +44,10 @@ def image_hdus(hdul, hdu=None) -> list:
             hdus.append(idx)
     if not hdus:
         print("ERROR: No suitable Image HDUs found.")
+    science = [idx for idx in hdus if _extname(hdul[idx]) == "SCI"]
+    if science and len(science) < len(hdus):
+        print(f"  Using the {len(science)} image HDU(s) named SCI; {len(hdus) - len(science)} others are not science images.")
+        return science
     return hdus
 
 

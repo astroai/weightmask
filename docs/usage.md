@@ -40,7 +40,9 @@ sky mesh with the separate program `weightmask-reconstruct-sky`.
 
 ### MEF
 
-Omit `--hdu` to process every 2-D image extension. Pin one extension with
+Omit `--hdu` to process every 2-D image extension. If some are named `SCI`, as in
+Hubble and reduced Gemini files, only those are processed: the others hold errors,
+quality flags or distortion tables. Pin one extension with
 `--hdu 1` or a CFITSIO-style name `science.fits[1]` (the spec must be trailing;
 `--hdu` wins if both are given, and says so). Parallel HDU workers:
 `--nproc` (default `min(8, ncpu)`; `0` or `1` is sequential).
@@ -142,7 +144,9 @@ Each output HDU is named after the CCD identifier from its header (`MAP_8341-7-5
 `MASK_8341-7-5`, `STREAK_8341-7-5`, ...), taken from `CCDNAME`, then `CCDNAM`.
 `CCD` is deliberately not used: on MegaCam it holds the detector model
 (`Marconi/EEV CCD42-90`), which is the same for every HDU in the file, so it
-would give all products one EXTNAME. Product HDU order still follows the input,
+would give all products one EXTNAME. When several images share an identifier, as
+in raw files with one HDU per amplifier, the HDU index is added
+(`MAP_BI5-36-4k-2-HDU1`). Product HDU order still follows the input,
 and files whose headers carry no per-CCD identifier fall back to the positional
 name (`MAP_HDU1`).
 

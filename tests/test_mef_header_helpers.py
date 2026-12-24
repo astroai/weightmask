@@ -74,6 +74,9 @@ class TestStripCompressionKeywords(unittest.TestCase):
         clean = {"NAXIS": 2, "OBJECT": "M31", "EXPTIME": 120.0}
         self.assertEqual(strip_compression_keywords(clean), clean)
 
+    def test_cards_without_a_keyword_are_dropped(self):
+        self.assertEqual(strip_compression_keywords({None: None, "": "/ WFC", "OBJECT": "M31"}), {"OBJECT": "M31"})
+
     def test_only_z_prefixed_cards_are_swept(self):
         # A real science keyword that merely starts with Z must survive; only
         # the tile-compression families (ZTILE/ZNAME/ZVAL) are removed.
