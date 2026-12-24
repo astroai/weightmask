@@ -348,6 +348,7 @@ CONFIG_SCHEMA = {
             "min_col_hit_fraction": _FRACTION,
             "max_support_width": _POSITIVE_INTEGER,
             "max_premasked_fraction": _Rule("number", 0, 1, nullable=True),
+            "edge_band": _NONNEGATIVE_INTEGER,
             "max_component_sigma": _number(0, exclusive_minimum=True, nullable=True),
             "max_row_gap": _NONNEGATIVE_INTEGER,
             "min_row_run": _NONNEGATIVE_INTEGER,

@@ -460,6 +460,28 @@ def _strip_is_spike(data_sub, bkg_rms_map, strip, flux, known, noise, dashed=Fal
     )
 
 
+def _along_an_edge(rows, columns, existing_mask, shape, width):
+    """True for a long line of pixels inside a band of ``width`` pixels at a side of the usable area.
+
+    The response of a CCD ripples within some tens of pixels of its sides. On MegaCam
+    2079618p HDU 23 the outer columns stand 0.6 sky RMS above the sky over the whole
+    chip, which averages into a clear line. A trail that leaves the frame crosses the
+    band, and is not in it. The band takes at most a sixteenth of a small image.
+    """
+    if width <= 0 or not len(rows):
+        return False
+    usable = np.ones(shape, dtype=bool) if existing_mask is None else ~np.asarray(existing_mask, dtype=bool)
+    if not usable.any():
+        return False
+    for across, along, axis in ((rows, columns, 0), (columns, rows, 1)):
+        lines = np.flatnonzero(usable.any(axis=1 - axis))
+        band = min(width, lines.size // 16)
+        in_band = across.max() < lines[0] + band or across.min() > lines[-1] - band
+        if in_band and np.ptp(along) > 4 * width:
+            return True
+    return False
+
+
 def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask=None, detect_img=None):
     """Refine a Hough candidate by fitting a trail-aligned strip mask.
 
@@ -679,8 +701,11 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
 
     yy, xx = _strip_pixels(strip, refined_strip)
     valid = (yy >= 0) & (yy < data_sub.shape[0]) & (xx >= 0) & (xx < data_sub.shape[1])
+    yy, xx = yy[valid], xx[valid]
+    if _along_an_edge(yy, xx, existing_mask, data_sub.shape, mask_cfg["edge_band"]):
+        return _rejected(data_sub.shape, "chip_edge", support_width, row_hit_fraction)
     mask = np.zeros(data_sub.shape, dtype=bool)
-    mask[yy[valid], xx[valid]] = True
+    mask[yy, xx] = True
     mask_pixels = int(np.count_nonzero(mask))
     if mask_pixels < min_mask_pixels:
         return _rejected(data_sub.shape, "few_mask_pixels", support_width, row_hit_fraction, mask_pixels)
@@ -1135,6 +1160,7 @@ def _detect_trails_sparse_ransac(data_sub, bkg_rms_map, existing_mask, config):
         if (
             length < min_length
             or density < min_line_density
+            or _along_an_edge(*inlier_coords.T, existing_mask, data_sub.shape, config["mask_params"]["edge_band"])
             or not _denser_than_its_flanks(candidates, p0, p1, residual_threshold)
             or _line_is_spike(data_sub, bkg_rms_map, detect_img, p0, p1, config["mask_params"])
         ):

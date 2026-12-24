@@ -158,6 +158,8 @@ streak_masking:
     max_premasked_fraction: 0.25 # drop a streak component lying mostly in the upstream
                                  # mask: it is not a new finding. Unconfirmed linear features
                                  # sit at 0.02 on MegaCam; saturated-star bleed at 0.45.
+    edge_band: 32                # pixels; drop a line that runs inside this band along a side of
+                                 # the chip, where the response of the CCD ripples; 0 disables
     # OPTIONAL brightness veto. Set to null to disable it entirely.
     #
     # Drop a component whose p90 exceeds this many background RMS. Measured on

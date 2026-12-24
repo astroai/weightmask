@@ -6,7 +6,7 @@ import numpy as np
 from scipy.ndimage import binary_dilation, label
 
 from weightmask.config import default_config, section_config
-from weightmask.streaks import _veto_components, detect_streaks
+from weightmask.streaks import _along_an_edge, _veto_components, detect_streaks
 
 
 def _veto(mask, data=None, rms=None, existing=None, **mask_params):
@@ -153,6 +153,36 @@ class TestStreaks(unittest.TestCase):
 
         self.assertTrue(np.sum(mask) > 0)
         self.assertTrue(mask[120, 100] or mask[121, 100] or mask[119, 100])
+
+
+class TestEdgeBand(unittest.TestCase):
+    """The outer columns of a CCD respond a little differently, over its whole height."""
+
+    def _frame(self, column):
+        """Noise with a bright line of four columns; the lit area starts at column 8, and stars cut the line."""
+        data = np.random.default_rng(5).normal(0.0, 5.0, (900, 400)).astype(np.float32)
+        data[:, column : column + 4] += 10.0
+        masked = np.zeros(data.shape, dtype=bool)
+        masked[:, :8] = True
+        for row in range(60, 900, 90):
+            masked[row : row + 12, max(column - 4, 0) : column + 8] = True
+        return data, np.full(data.shape, 5.0, dtype=np.float32), masked
+
+    def test_bright_columns_at_the_side_of_the_chip_are_not_a_streak(self):
+        frame = self._frame(10)
+        self.assertGreater(int(detect_streaks(*frame, {"mask_params": {"edge_band": 0}}).mask.sum()), 1000)
+        self.assertEqual(int(detect_streaks(*frame, {}).mask.sum()), 0)
+
+    def test_the_same_columns_inside_the_chip_are_a_streak(self):
+        self.assertGreater(int(detect_streaks(*self._frame(110), {}).mask.sum()), 1000)
+
+    def test_a_trail_that_leaves_through_the_side_is_not_along_it(self):
+        rows, shape = np.arange(0, 700), (900, 700)
+        self.assertFalse(_along_an_edge(rows, rows // 20, None, shape, 32))
+        self.assertTrue(_along_an_edge(rows, rows // 25, None, shape, 32))
+        self.assertTrue(_along_an_edge(899 - rows // 25, rows, None, shape, 32))
+        self.assertFalse(_along_an_edge(rows[:120], rows[:120] // 25, None, shape, 32))
+        self.assertFalse(_along_an_edge(rows, rows // 25, None, (900, 40), 32), "a small image is not all edge")
 
 
 class TestPremaskedVeto(unittest.TestCase):
