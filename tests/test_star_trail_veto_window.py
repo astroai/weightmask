@@ -44,10 +44,10 @@ TRAIL_LENGTH = 55.0
 RMS = 21.8
 HEADER = fits.Header({"NAXIS": 2, "SATURATE": 65535.0, "EXPTIME": 60.0, "GAIN": 1.6, "RDNOISE": 5.0})
 # Multiples of the *rendered* star-trail length, and the measured family length
-# they come to on this fixture: the estimator reports a 55 px trail as 47.43 px,
-# so a 3.48x measured multiple is 165 px of trail and a 4.06x one is 192 px.
-DROPPED_THROUGH = 3.48
-KEPT_FROM = 4.06
+# they come to on this fixture: the estimator reports a 55 px trail as 47.2 px,
+# so a 3.5x measured multiple is 165 px of trail and a 4.08x one is 192 px.
+DROPPED_THROUGH = 3.5
+KEPT_FROM = 4.08
 
 
 class TestStarTrailVetoWindow(unittest.TestCase):
@@ -87,7 +87,7 @@ class TestStarTrailVetoWindow(unittest.TestCase):
         self.assertGreater(fraction, 0.75, "the estimator must not lose a quarter of the trail")
         self.assertLess(fraction, 1.0, "a rendered trail with a head measures under its span")
         self.assertEqual(self.family["angle_deg"], 40.07)
-        self.assertEqual(self.family["length_px"], 47.43)
+        self.assertEqual(self.family["length_px"], 47.2)
         self.assertGreaterEqual(self.family["count"], int(self.veto_cfg["min_sources"]))
 
     def test_the_size_floor_never_decides_a_cell(self):
@@ -107,8 +107,8 @@ class TestStarTrailVetoWindow(unittest.TestCase):
     def test_a_parallel_trail_is_dropped_inside_the_window_and_kept_outside_it(self):
         rows = self._parallel()
         by_multiple = {row["geometric_multiple"]: row for row in rows}
-        short = by_multiple[2.32]
-        long = by_multiple[6.96]
+        short = by_multiple[2.33]
+        long = by_multiple[6.99]
         self.assertTrue(short["dropped"], f"a satellite {short['length_multiple']}x the family is dropped")
         self.assertEqual(short["dropped_px"], short["size_px"], "the whole component goes, not part of it")
         self.assertFalse(long["dropped"], f"a satellite {long['length_multiple']}x the family is kept")
@@ -130,13 +130,13 @@ class TestStarTrailVetoWindow(unittest.TestCase):
         self.assertLess(measure["kept_from"] - measure["dropped_through"], 1.0)
 
     def test_the_crossing_bisects_onto_the_configured_length_factor(self):
-        """The crossing itself, not just the bracket: 189.01 px against a 4x factor.
+        """The crossing itself, not just the bracket: 188.69 px against a 4x factor.
 
         The sweep is half a star-trail length apart, so bisection is what turns
-        "somewhere between 3.48x and 4.06x" into a number. It lands at 0.996 of the
+        "somewhere between 3.5x and 4.08x" into a number. It lands within 0.1% of the
         configured factor, which is what makes "the boundary is ``length_factor``"
         a measurement instead of a restatement of the code -- and in the units a
-        camera operator would measure, that is 3.44 of the 55 px star trails the
+        camera operator would measure, that is 3.43 of the 55 px star trails the
         fixture renders.
         """
         rows = self._parallel()
@@ -151,10 +151,10 @@ class TestStarTrailVetoWindow(unittest.TestCase):
             upper_px=min(row["geometric_length_px"] for row in parallel if not row["dropped"]),
         )
         length_factor = float(self.veto_cfg["length_factor"])
-        self.assertAlmostEqual(boundary["crossing_px"], 189.01, places=2)
-        self.assertAlmostEqual(boundary["crossing_multiple"], 3.985, places=3)
+        self.assertAlmostEqual(boundary["crossing_px"], 188.69, places=2)
+        self.assertAlmostEqual(boundary["crossing_multiple"], 3.998, places=3)
         self.assertLess(abs(boundary["crossing_multiple"] - length_factor), 0.05)
-        self.assertAlmostEqual(boundary["crossing_px"] / TRAIL_LENGTH, 3.44, places=2)
+        self.assertAlmostEqual(boundary["crossing_px"] / TRAIL_LENGTH, 3.43, places=2)
         measure = window(rows)
         self.assertLess(measure["dropped_through"], boundary["crossing_multiple"])
         self.assertGreater(measure["kept_from"], boundary["crossing_multiple"])
@@ -170,8 +170,8 @@ class TestStarTrailVetoWindow(unittest.TestCase):
             rms_map=self.rms_map,
         )
         by_multiple = {row["geometric_multiple"]: row for row in rows}
-        self.assertTrue(by_multiple[6.96]["dropped"], "at 8x the same 330 px trail is inside the window")
-        self.assertFalse(by_multiple[9.28]["dropped"], "and a 440 px one is still outside it")
+        self.assertTrue(by_multiple[6.99]["dropped"], "at 8x the same 330 px trail is inside the window")
+        self.assertFalse(by_multiple[9.32]["dropped"], "and a 440 px one is still outside it")
         rows = parallel_cells(
             SHAPE,
             angle_deg=ANGLE,
@@ -181,8 +181,8 @@ class TestStarTrailVetoWindow(unittest.TestCase):
             rms_map=self.rms_map,
         )
         by_multiple = {row["geometric_multiple"]: row for row in rows}
-        self.assertFalse(by_multiple[2.32]["dropped"], "at 2x the 110 px trail is now outside the window")
-        self.assertTrue(by_multiple[1.16]["dropped"], "and a star-trail-length one is still inside it")
+        self.assertFalse(by_multiple[2.33]["dropped"], "at 2x the 110 px trail is now outside the window")
+        self.assertTrue(by_multiple[1.17]["dropped"], "and a star-trail-length one is still inside it")
 
     def test_the_angle_condition_binds_outside_the_tolerance(self):
         """Length alone would veto a parallel satellite's neighbour; angle is what spares it.

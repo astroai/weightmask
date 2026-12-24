@@ -6,8 +6,15 @@ import unittest
 
 import numpy as np
 
+from weightmask.config import default_config
 from weightmask.objects import detect_objects
-from weightmask.streaks import _denser_than_its_flanks, _fades_from_a_star, detect_streaks
+from weightmask.streaks import (
+    _denser_than_its_flanks,
+    _fades_from_a_star,
+    _is_steady,
+    _refine_trail_mask,
+    detect_streaks,
+)
 
 SHAPE = (700, 1500)
 STAR = (740.0, 340.0)  # x, y
@@ -80,9 +87,9 @@ class TestFadesFromAStar(unittest.TestCase):
         self.distance = np.maximum(np.abs(self.positions - 600.0), 1.0)
         self.scatter = np.random.default_rng(0).normal(0.0, 0.4, 1200)
 
-    def _fades(self, flux, strip=None):
+    def _fades(self, flux, strip=None, dashed=False):
         flux = np.where(self.distance < 100, np.nan, flux + self.scatter)
-        return _fades_from_a_star(self.strip if strip is None else strip, flux, self.noise, self.positions)
+        return _fades_from_a_star(self.strip if strip is None else strip, flux, self.noise, self.positions, dashed)
 
     def test_a_spike_fades_and_a_trail_does_not(self):
         for power in (2.0, 3.0):
@@ -93,18 +100,53 @@ class TestFadesFromAStar(unittest.TestCase):
     def test_a_trail_along_a_faint_spike_is_saved_by_its_far_end(self):
         self.assertFalse(self._fades(3.0 + 4.0 * (100.0 / self.distance) ** 3))
 
+    def test_the_gaps_of_a_dashed_trail_are_no_fading(self):
+        # Two thirds of its outer part is gap.
+        flux = np.where((self.distance < 400) | (self.positions % 150 < 50), 3.0, 0.0)
+        self.assertTrue(self._fades(flux))
+        self.assertFalse(self._fades(flux, dashed=True))
+        self.assertTrue(self._fades(4.0 * (250.0 / self.distance) ** 3, dashed=True))
+
     def test_without_a_bright_star_nothing_is_a_spike(self):
         self.assertFalse(self._fades(4.0 * (250.0 / self.distance) ** 3, strip=np.minimum(self.strip, 200.0)))
+
+
+class TestIsSteady(unittest.TestCase):
+    def test_a_halo_may_brighten_one_fifth_of_a_trail(self):
+        trail = np.full(500, 2.0)
+        self.assertTrue(_is_steady(trail))
+        trail[200:300] = 9.0
+        self.assertTrue(_is_steady(trail))
+        self.assertFalse(_is_steady(4.0 * (100.0 / np.arange(100.0, 600.0)) ** 2))
+        self.assertFalse(_is_steady(np.full(500, np.nan)))
+
+    def test_only_a_steady_line_counts_over_its_own_length(self):
+        """The score of a line that covers a part of the frame's chord (issue 80)."""
+        candidate = {"source": "houghpeaks", "clipped_endpoints": ((0.0, 200.0), (1499.0, 200.0)), "span": 1499.0}
+        inside = np.abs(np.indices(SHAPE)[1] - 600) < 300
+        for brightness, length in ((lambda r: 4.0, 600.0), (lambda r: 600.0 / r, 1499.0)):
+            line = np.zeros(SHAPE, dtype=np.float32)
+            _line(line, angle_deg=0.0, brightness=brightness, fwhm=4.0, through=(300.0, 200.0))
+            _mask, info = _refine_trail_mask(
+                _noise() + np.where(inside, line, 0.0),
+                np.ones(SHAPE, dtype=np.float32),
+                candidate,
+                default_config()["streak_masking"]["mask_params"],
+            )
+            self.assertAlmostEqual(info["length"], length, delta=50.0)
 
 
 class TestFlanks(unittest.TestCase):
     def test_a_line_through_a_halo_is_no_denser_than_its_flanks(self):
         ends = np.array([100.0, 0.0]), np.array([100.0, 300.0])
         everywhere = np.argwhere(np.ones((200, 300), dtype=bool))
-        on_line = np.count_nonzero(np.abs(everywhere[:, 0] - 100) <= 1.5)
-        self.assertFalse(_denser_than_its_flanks(everywhere, *ends, on_line, 1.5))
+        self.assertFalse(_denser_than_its_flanks(everywhere, *ends, 1.5))
         line = everywhere[np.abs(everywhere[:, 0] - 100) <= 3]
-        self.assertTrue(_denser_than_its_flanks(line, *ends, on_line, 1.5))
+        self.assertTrue(_denser_than_its_flanks(line, *ends, 1.5))
+        star = everywhere[np.hypot(everywhere[:, 0] - 108, everywhere[:, 1] - 150) < 12]
+        self.assertTrue(_denser_than_its_flanks(np.concatenate([line, star]), *ends, 1.5))
+        # The existing mask covers one side.
+        self.assertFalse(_denser_than_its_flanks(everywhere[everywhere[:, 0] <= 102], *ends, 1.5))
 
 
 class TestTrailThroughAStarAsAnObject(unittest.TestCase):

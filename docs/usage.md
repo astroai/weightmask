@@ -285,8 +285,8 @@ field, and bit-identical sidereal masks with the veto on and off.
 The window those two conditions draw is measured rather than asserted.
 `benchmarks/star_trail_veto_window.py` (`pixi run streak-veto-window`) sweeps
 both classes at the family's own angle on one frame: on a 55 px field, whose
-family measures 47 px, the veto's decision flips at 189 px -- 3.985x the measured
-family length, which is `length_factor` to within 0.4%, so the config sets
+family measures 47 px, the veto's decision flips at 189 px -- 3.998x the measured
+family length, which is `length_factor` to within 0.1%, so the config sets
 exactly the boundary it claims to. A trail's length comes from its own angular
 rate, so a satellite flying parallel to the field's motion inside 3.4 star-trail
 lengths is a false negative by design rather than by accident. A chain whose

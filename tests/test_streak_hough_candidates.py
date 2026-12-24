@@ -172,7 +172,7 @@ class TestScoreCandidate(unittest.TestCase):
         return candidate
 
     def _info(self, **overrides):
-        info = {"support_width": 8, "row_hit_fraction": 0.6}
+        info = {"support_width": 8, "row_hit_fraction": 0.6, "length": 100.0}
         info.update(overrides)
         return info
 
@@ -194,6 +194,11 @@ class TestScoreCandidate(unittest.TestCase):
         saturated = _score_candidate(self._candidate(), self._mask(600), self._info(), None)
         beyond = _score_candidate(self._candidate(), self._mask(950), self._info(), None)
         self.assertAlmostEqual(saturated, beyond, places=9)
+
+    def test_a_trail_that_ends_inside_the_frame_counts_over_its_own_length(self):
+        whole = _score_candidate(self._candidate(), self._mask(60), self._info(), None)
+        half = _score_candidate(self._candidate(), self._mask(30), self._info(length=50.0), None)
+        self.assertAlmostEqual(whole, half, places=9)
 
     def test_wide_support_is_penalised(self):
         narrow = _score_candidate(self._candidate(), self._mask(300), self._info(support_width=8), None)

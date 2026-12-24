@@ -140,8 +140,8 @@ trail-aligned strip is refined on the full-resolution image:
   `profile_sigma_threshold`. The ends come from the last stretch of the trail that
   holds flux in a window of 33 pixels.
 - Optional sparse RANSAC on residual bright pixels for dashed trails. A line must
-  hold twice as many of them as the bands beside it, because any line through the
-  halo of a bright star holds many.
+  hold four times as many of them as a band of its width on either side, because
+  any line through the halo of a bright star holds many.
 
 A line from any of the three is dropped as a diffraction spike when its light
 fades away from a star in the strip whose peak is over 300 times the sky RMS. The
@@ -149,7 +149,10 @@ line's measured part is split in three by the light `sum(L / r²)` that spikes
 of those stars would have there (`L` is a star's light, `r` the distance from it).
 A trail is as bright in the faintest third as in the others. A spike is less than
 half as bright there, and no brighter than ten times what `sum(L / r²)` predicts
-from the brighter thirds. Measured on the figure of
+from the brighter thirds. A dashed trail passes when its dashes are equally bright
+in all three. A line that covers a part of the frame's chord is scored over its own
+length when its brightness is steady from end to end, and over the whole chord
+otherwise, because the pieces of a spike are short and uneven. Measured on the figure of
 [issue 80](https://github.com/astroai/weightmask/issues/80), the spikes of two
 saturated stars on CFHT MegaCam fall as `r` to the power -3 between 230 and 470
 pixels from the star, split into arms that leave the pixel rows by 1 to 2.5 degrees.

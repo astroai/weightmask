@@ -341,7 +341,7 @@ _SPIKE_STAR_SIGMA = 300.0
 _FLANK_OFFSET_PX = 7.5
 
 
-def _fades_from_a_star(brightness, flux, noise, positions):
+def _fades_from_a_star(brightness, flux, noise, positions, dashed=False):
     """Whether a line is a diffraction spike: bright beside a star, faint away from it.
 
     A trail keeps its brightness along its length, and passes a star by chance. A
@@ -351,6 +351,8 @@ def _fades_from_a_star(brightness, flux, noise, positions):
     the faintest part is clearly fainter than half of the brighter of the other
     two. (The nearest need not be the brightest, as the line may miss the star.)
     A trail that runs along a spike is saved by its own light, far from the star.
+    A ``dashed`` trail, whose gaps may fill most of the faintest part, is saved by
+    its dashes: what is lit has the brightness of the trail in all three parts.
 
     ``brightness`` is the significance of the whole strip, masked sources included;
     ``flux`` and ``noise`` are those of its measured rows (NaN elsewhere) and
@@ -374,11 +376,15 @@ def _fades_from_a_star(brightness, flux, noise, positions):
     error = np.array([1.25 * np.sqrt(np.mean(noise[rows] ** 2) / rows.size) for rows in blocks])
     # What the spikes of these stars would leave there, up to a factor.
     expected = np.sum(light / np.maximum(np.abs(at[:, None] - stars), 10.0) ** 2, axis=1)
-    near, middle, far = np.array_split(np.argsort(-expected, kind="stable"), 3)
+    near, middle, far = parts = np.array_split(np.argsort(-expected, kind="stable"), 3)
     bright = max((near, middle), key=lambda part: np.median(level[part]))
     errors = [1.25 * np.sqrt(np.mean(error[part] ** 2) / part.size) for part in (far, bright)]
     reference = np.median(level[bright])
     ratio = min(0.5, 10.0 * np.median(expected[far]) / np.median(expected[bright]))
+    if dashed:
+        lit = [level[part][level[part] > 0.5 * reference] for part in parts]
+        if all(dashes.size and abs(np.median(dashes) - reference) <= 0.25 * reference for dashes in lit):
+            return False
     return bool(np.median(level[far]) + 3.0 * np.hypot(errors[0], ratio * errors[1]) < ratio * reference)
 
 
@@ -420,19 +426,37 @@ def _nearest_significance(data_sub, bkg_rms_map, strip):
     return np.where(rms_valid_mask(rms), values / np.where(rms > 0, rms, 1.0), 0.0)
 
 
-def _strip_is_spike(data_sub, bkg_rms_map, strip, centered, columns, noise, span=slice(None)):
-    """``_fades_from_a_star`` for ``columns`` of a sampled strip, over its rows in ``span``."""
+def _strip_flux(centered, columns, span=slice(None)):
+    """Mean over ``columns`` of each row of a sampled strip in ``span``, NaN where half of them are unknown."""
     known = np.count_nonzero(np.isfinite(centered[:, columns]), axis=1)
     measured = np.zeros(known.size, dtype=bool)
     measured[span] = 2 * known[span] >= max(1, np.count_nonzero(columns))
     flux = np.full(known.size, np.nan)
     flux[measured] = np.nanmean(centered[np.ix_(measured, columns)], axis=1)
-    _origin, along, _across = _strip_axes(strip, centered.shape)
+    return flux, known
+
+
+def _is_steady(flux):
+    """Whether a line keeps its brightness from one end to the other, as a trail does and a spike does not.
+
+    One fifth of it may be brighter: a star that the trail passes adds its halo there.
+    """
+    flux = flux[np.isfinite(flux)]
+    if flux.size < 24:
+        return False
+    parts = sorted(np.median(part) for part in np.array_split(flux, 5))
+    return parts[0] >= 0.65 * parts[-2]
+
+
+def _strip_is_spike(data_sub, bkg_rms_map, strip, flux, known, noise, dashed=False):
+    """``_fades_from_a_star`` for the ``_strip_flux`` of a sampled strip whose pixels have this ``noise``."""
+    _origin, along, _across = _strip_axes(strip, strip["sampled"].shape)
     return _fades_from_a_star(
         _nearest_significance(data_sub, bkg_rms_map, strip),
         flux,
         noise / np.sqrt(np.maximum(known, 1)),
-        np.arange(known.size) * np.hypot(*along),
+        np.arange(flux.size) * np.hypot(*along),
+        dashed,
     )
 
 
@@ -642,7 +666,8 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
 
     ends = np.flatnonzero(row_hits)
     span = slice(ends[0], ends[-1] + 1)
-    if _strip_is_spike(data_sub, bkg_rms_map, strip, centered, support_cols, bg_std, span):
+    flux, known_columns = _strip_flux(centered, support_cols, span)
+    if _strip_is_spike(data_sub, bkg_rms_map, strip, flux, known_columns, bg_std):
         return _rejected(data_sub.shape, "star_spike", support_width, row_hit_fraction)
 
     refined_strip = np.zeros(centered.shape, dtype=bool)
@@ -665,6 +690,7 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
         "row_hit_fraction": row_hit_fraction,
         "mask_pixels": mask_pixels,
         "occluded_geometry": occluded_geometry,
+        "length": candidate["span"] * ((ends[-1] + 1 - ends[0]) / row_hits.size if _is_steady(flux) else 1.0),
     }
 
 
@@ -678,7 +704,9 @@ def _score_candidate(candidate, refined_mask, refine_info, existing_mask):
     if refined_mask is None or np.count_nonzero(refined_mask) == 0:
         return 0.0
 
-    support_density = np.count_nonzero(refined_mask) / max(candidate["span"], 1.0)
+    # A trail may end inside the frame, so a steady one counts over its own length.
+    # A line of uneven brightness does not: it may be a piece of a spike.
+    support_density = np.count_nonzero(refined_mask) / max(refine_info["length"], 1.0)
     edge_score = min(1.0, candidate["edge_touches"] / 2.0)
     width_penalty = max(0.0, (refine_info["support_width"] - 8.0) / 12.0)
     overlap_penalty = float(np.mean(existing_mask[refined_mask])) if existing_mask is not None else 0.0
@@ -993,18 +1021,24 @@ def _near_line_through(points, members, threshold):
     return np.abs((points - origin) @ vectors[:, 0]) <= threshold
 
 
-def _denser_than_its_flanks(candidates, p0, p1, on_line, threshold):
-    """Whether a line holds twice the candidates of the bands of its width beside it.
+def _denser_than_its_flanks(candidates, p0, p1, threshold):
+    """Whether candidates line four times as much of a line as of a band of its width on either side.
 
-    Any line through the halo of a bright star is dense, and so are its flanks.
+    Any line through the halo of a bright star is dense, and so are its flanks
+    (one of them, if the existing mask covers the other). What counts is the length
+    they cover, so that a star beside a trail does not outweigh it.
     """
-    along = (p1 - p0) / np.hypot(*(p1 - p0))
+    length = np.hypot(*(p1 - p0))
+    along = (p1 - p0) / length
     offset = candidates - p0
     position = offset @ along
-    across = np.abs(offset @ np.array([-along[1], along[0]]))
-    within = (position >= 0) & (position <= np.hypot(*(p1 - p0)))
-    flanks = within & (np.abs(across - _FLANK_OFFSET_PX) <= threshold)
-    return on_line >= np.count_nonzero(flanks)  # one line against two flanks
+    across = offset @ np.array([-along[1], along[0]])
+    within = (position >= 0) & (position <= length)
+    left, line, right = (
+        np.unique(np.rint(position[within & (np.abs(across - at) <= threshold)])).size
+        for at in (-_FLANK_OFFSET_PX, 0.0, _FLANK_OFFSET_PX)
+    )
+    return line >= 4 * max(left, right)
 
 
 def _line_is_spike(data_sub, bkg_rms_map, detect_img, p0, p1, mask_cfg):
@@ -1024,7 +1058,8 @@ def _line_is_spike(data_sub, bkg_rms_map, detect_img, p0, p1, mask_cfg):
     if background is None:
         return False
     _pixels, _level, noise, row_level = background
-    return _strip_is_spike(data_sub, bkg_rms_map, strip, sampled - row_level[:, None], columns <= 1.5, noise)
+    flux, known = _strip_flux(sampled - row_level[:, None], columns <= 1.5)
+    return _strip_is_spike(data_sub, bkg_rms_map, strip, flux, known, noise, dashed=True)
 
 
 def _detect_trails_sparse_ransac(data_sub, bkg_rms_map, existing_mask, config):
@@ -1100,7 +1135,7 @@ def _detect_trails_sparse_ransac(data_sub, bkg_rms_map, existing_mask, config):
         if (
             length < min_length
             or density < min_line_density
-            or not _denser_than_its_flanks(candidates, p0, p1, np.count_nonzero(inliers), residual_threshold)
+            or not _denser_than_its_flanks(candidates, p0, p1, residual_threshold)
             or _line_is_spike(data_sub, bkg_rms_map, detect_img, p0, p1, config["mask_params"])
         ):
             residual_mask[inlier_coords[:, 0], inlier_coords[:, 1]] = False

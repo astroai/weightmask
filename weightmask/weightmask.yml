@@ -199,9 +199,9 @@ streak_masking:
   #
   # MEASURED, not designed (benchmarks/star_trail_veto_window.py, 1024-px
   # synthetic non-sidereal fixture, 55 px star trails, family measured at 47 px):
-  #   a trail parallel to the field is dropped while it is under 189.0 px: the
-  #   crossing bisects at 3.985x the family's measured length, which is this
-  #   length_factor to within 0.4%, so the config sets exactly the boundary it
+  #   a trail parallel to the field is dropped while it is under 188.7 px: the
+  #   crossing bisects at 3.998x the family's measured length, which is this
+  #   length_factor to within 0.1%, so the config sets exactly the boundary it
   #   claims to. Length follows the trail's own angular rate, so a satellite
   #   flying parallel to the field's motion inside ~3.4 star-trail lengths is
   #   lost to this rule by design.
