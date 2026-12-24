@@ -40,7 +40,7 @@ with known truth; the new defaults have not been qualified on real frames yet.
 
 ### Fixed
 
-- Diffraction spikes of saturated stars are no longer flagged as `STREAK` (#80). A
+- Diffraction spikes of saturated stars are rarely flagged as `STREAK` now (#80). A
   line that is bright beside a star and fades away from it is a spike, and bright
   pixels must cover four times as much of a RANSAC line as of a band beside it, which
   is not so for a line through a halo. On 16 simulated frames with one or two
@@ -82,8 +82,9 @@ with known truth; the new defaults have not been qualified on real frames yet.
 - This release does not claim validated real-trail recall. The local MegaCam
   label set has no independently confirmed trail, so that recall is `n/a`.
 - A trail that runs within a few degrees along a diffraction spike and through its
-  star is dropped with the spike, unless it is bright compared with it. 0.3.0 kept
-  such trails, together with the spikes.
+  star is dropped with the spike, unless it is bright compared with it (simulated
+  trails are lost at 8 sigma and kept at 20). 0.3.0 kept such trails, together with
+  the spikes.
 - Trails of about 500 pixels are still missed below about 6 sigma, and so are some
   faint trails of 8 pixels FWHM or more.
 

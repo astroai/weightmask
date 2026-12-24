@@ -193,7 +193,7 @@ fitted line already.
 A line that is bright beside a saturated star and faint away from it is one of
 the star's diffraction spikes and is not masked. The price is a trail that runs
 within a few degrees along a spike and through its star: unless it is bright
-compared with the spike it is lost.
+compared with the spike it is lost (in simulations, at 8 sigma but not at 20).
 
 `max_premasked_fraction` drops a
 streak component lying mostly inside the mask the earlier stages already
