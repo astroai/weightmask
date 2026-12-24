@@ -690,7 +690,7 @@ def _refine_trail_mask(data_sub, bkg_rms_map, candidate, mask_cfg, existing_mask
         "row_hit_fraction": row_hit_fraction,
         "mask_pixels": mask_pixels,
         "occluded_geometry": occluded_geometry,
-        "length": candidate["span"] * ((ends[-1] + 1 - ends[0]) / row_hits.size if _is_steady(flux) else 1.0),
+        "span_fraction": float((ends[-1] + 1 - ends[0]) / row_hits.size) if _is_steady(flux) else 1.0,
     }
 
 
@@ -706,7 +706,7 @@ def _score_candidate(candidate, refined_mask, refine_info, existing_mask):
 
     # A trail may end inside the frame, so a steady one counts over its own length.
     # A line of uneven brightness does not: it may be a piece of a spike.
-    support_density = np.count_nonzero(refined_mask) / max(refine_info["length"], 1.0)
+    support_density = np.count_nonzero(refined_mask) / max(candidate["span"] * refine_info["span_fraction"], 1.0)
     edge_score = min(1.0, candidate["edge_touches"] / 2.0)
     width_penalty = max(0.0, (refine_info["support_width"] - 8.0) / 12.0)
     overlap_penalty = float(np.mean(existing_mask[refined_mask])) if existing_mask is not None else 0.0

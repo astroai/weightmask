@@ -122,9 +122,9 @@ class TestIsSteady(unittest.TestCase):
 
     def test_only_a_steady_line_counts_over_its_own_length(self):
         """The score of a line that covers a part of the frame's chord (issue 80)."""
-        candidate = {"source": "houghpeaks", "clipped_endpoints": ((0.0, 200.0), (1499.0, 200.0)), "span": 1499.0}
+        candidate = {"source": "houghpeaks", "clipped_endpoints": ((0.0, 200.0), (1499.0, 200.0))}
         inside = np.abs(np.indices(SHAPE)[1] - 600) < 300
-        for brightness, length in ((lambda r: 4.0, 600.0), (lambda r: 600.0 / r, 1499.0)):
+        for brightness, fraction in ((lambda r: 4.0, 0.4), (lambda r: 600.0 / r, 1.0)):
             line = np.zeros(SHAPE, dtype=np.float32)
             _line(line, angle_deg=0.0, brightness=brightness, fwhm=4.0, through=(300.0, 200.0))
             _mask, info = _refine_trail_mask(
@@ -133,7 +133,7 @@ class TestIsSteady(unittest.TestCase):
                 candidate,
                 default_config()["streak_masking"]["mask_params"],
             )
-            self.assertAlmostEqual(info["length"], length, delta=50.0)
+            self.assertAlmostEqual(info["span_fraction"], fraction, delta=0.03)
 
 
 class TestFlanks(unittest.TestCase):
