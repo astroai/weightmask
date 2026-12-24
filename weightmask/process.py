@@ -15,7 +15,7 @@ from .cosmics import detect_cosmic_rays
 from .objects import detect_objects
 from .satur import detect_saturated_pixels, grow_bleed_trails
 from .streaks import detect_streaks
-from .variance import amplifier_gain_map, calculate_inverse_variance
+from .variance import amplifier_gain_map, amplifier_sections, calculate_inverse_variance, level_amplifiers
 from .weight import generate_weight_and_confidence
 
 
@@ -338,13 +338,19 @@ def process_image(
         header_info["GAIN_SRC"] = "GAINA+GAINB"
     else:
         header_info["GAIN_SRC"] = _first_present_keyword(sci_hdr, variance_cfg["gain_keyword"])
+    variance_flat, variance_gain = flat_data_full, gain if gain_map is None else gain_map
+    amplifiers = None if using_unit_flat else amplifier_sections(sci_hdr, sci_shape)
     with _timed(timings, "variance"):
+        if amplifiers is not None:
+            # The gain map goes into the flat, so that one gain is left whatever the variance method.
+            variance_flat = level_amplifiers(flat_data_full * (variance_gain / gain), amplifiers, bad_mask)
+            variance_gain = gain
         inv_variance_map = calculate_inverse_variance(
             variance_cfg,
             sky_map,
-            flat_data_full,
+            variance_flat,
             final_bkg_rms_map,
-            gain if gain_map is None else gain_map,
+            variance_gain,
             read_noise_e,
             sci_data=sci_data_full,
             obj_mask=final_full_mask,
