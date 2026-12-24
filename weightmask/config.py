@@ -268,6 +268,7 @@ CONFIG_SCHEMA = {
         "dilation_radius": _NONNEGATIVE_INTEGER,
         "max_component_area": _POSITIVE_INTEGER,
         "min_component_contrast_sigma": _NONNEGATIVE,
+        "wing_sigma": _NONNEGATIVE,
         "single_pass": _BOOL,
         "sepmed": _BOOL,
         "cleantype": _enum("median", "medmask", "meanmask", "idw"),

@@ -59,15 +59,19 @@ sep_background:
 
 cosmic_ray:
   sigclip: 8.5                   # historical shipped value; fixed dimensionless L.A.Cosmic significance
-  objlim: 15.0                   # contrast vs neighboring objects (stellar-core veto)
+  objlim: 5.0                    # contrast vs neighboring objects (stellar-core veto); higher
+                                 # also drops hits whose charge spread into the next pixels
   niter: 2                       # astroscrappy iterations
-  dynamic_objlim: true           # raise objlim when the PSF looks undersampled
+  dynamic_objlim: true           # raise objlim with the fraction of the frame already masked
   psf_aware: true                # extra peakiness gate so stars are not taken as CRs
   psf_fwhm_guess: 3.0            # pixels; FWHM used by that gate
   dilate_cr: false               # extra morphological grow of CR (usually off)
   dilation_radius: 0             # pixels; used only if dilate_cr
-  max_component_area: 12         # drop CR islands larger than this (likely stars/bleed)
+  max_component_area: 12         # drop CR islands larger than this (likely stars/bleed), unless
+                                 # they are thin tracks clear of the pixels masked upstream
   min_component_contrast_sigma: 4.0  # keep a CR island only if peak SNR exceeds this
+  wing_sigma: 3.0                # also flag pixels touching a CR this many sky RMS above the
+                                 # sky (its diffused charge); 0 disables
   single_pass: false             # fold the faint pass into one astroscrappy run (needs niter > 0 and faint_cr)
   sepmed: true                   # astroscrappy separable median (faster, same masks)
   cleantype: "meanmask"          # astroscrappy cleantype: median, medmask, meanmask or idw
