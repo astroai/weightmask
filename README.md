@@ -18,7 +18,8 @@ profile fitting, and difference imaging.
 pip install weightmask
 ```
 
-Python 3.10+. The canonical `weightmask.yml` is bundled in the wheel and sdist.
+Python 3.10 or newer; CI tests 3.10 through 3.14. The canonical `weightmask.yml` is
+bundled in the wheel and sdist, and used unless `--config` overrides it.
 Copy it into a working directory with:
 
 ```bash

@@ -9,7 +9,7 @@ happens before a tag exists, not after.
 ```bash
 pixi run lint
 pixi run test
-pixi run release-check -- --version 0.2.1
+pixi run release-check -- --version X.Y.Z
 ```
 
 The science gate emits `test_outputs/harness/release-evidence.json`. The small
@@ -19,14 +19,14 @@ real-trail recall. `release-check` validates those identities against the
 candidate before it builds:
 
 ```bash
-pixi run science-gate -- --version 0.2.1 --manifest test_outputs/harness/release-evidence.json
-pixi run release-check -- --version 0.2.1 \
+pixi run science-gate -- --version X.Y.Z --manifest test_outputs/harness/release-evidence.json
+pixi run release-check -- --version X.Y.Z \
   --evidence test_outputs/harness/release-evidence.json
 ```
 
 The current WM-22 fixture contains no independently confirmed positive trail,
-so its recall is `n/a`. Version 0.2.1 does not claim validated real-trail
-recall. A passed manifest records that limit as
+so its recall is `n/a`, and no release claims validated real-trail
+recall yet. A passed manifest records that limit as
 `scope_exclusions: ["real_trail_recall"]`. A dry run may still build, but a
 skipped, failed, stale, or mismatched report is explicitly **UNQUALIFIED**.
 A non-dry-run validation adds `--require-qualified` and refuses to continue
@@ -34,8 +34,8 @@ for missing, skipped, failed, stale, or mismatched evidence, or for
 `real_trail_recall: n/a` without that exclusion. The changelog section must
 state the exclusion. This refusal happens before the tag step.
 
-For 0.2.1, also qualify the complete MegaCam fixture with `pixi run science-gate`
-and require a passed report before publication. Missing data produces a skip,
+Before publication, qualify the complete MegaCam fixture with `pixi run science-gate`
+and require a passed report. Missing data produces a skip,
 which is not qualification. This data-backed gate remains an explicit local
 check; ordinary CI does not download or run the campaign.
 
@@ -78,7 +78,7 @@ The release workflow runs the same `release-check` script. It refuses to proceed
 | `CHANGELOG.md` has a `## <version>` section, with content | a release with no notes |
 | Clean working tree | tagging something other than what was reviewed |
 | `python -m build` succeeds, `twine check` passes | broken packaging metadata |
-| Root and packaged YAML copies match; wheel and sdist each contain the canonical resource | a release whose configuration differs by artifact |
+| Wheel and sdist each contain the packaged `weightmask.yml`, byte for byte | a release whose configuration differs by artifact |
 | Wheel contains `_version.py`; wheel and sdist each install in separate environments, import outside the source tree, and report the right version | a broken artifact hidden by the source tree or the other artifact |
 | Evidence manifest is current, passed, and identity-matched. Real-trail recall is numeric, or `n/a` with `scope_exclusions: ["real_trail_recall"]` and the same statement in the changelog | publishing a dry run, skipped report, stale report, or an unexplained WM-22 `n/a` recall |
 
@@ -201,11 +201,11 @@ the dry run stays **UNQUALIFIED**. It creates no tag or PyPI release.
 Publishing needs evidence from a local science gate on the same commit:
 
 ```bash
-pixi run science-gate -- --version 0.2.1 --manifest test_outputs/harness/release-evidence.json
-pixi run release-check -- --version 0.2.1 \
+pixi run science-gate -- --version X.Y.Z --manifest test_outputs/harness/release-evidence.json
+pixi run release-check -- --version X.Y.Z \
   --evidence test_outputs/harness/release-evidence.json --require-qualified --skip-build
 gh workflow run release.yml -R astroai/weightmask \
-  -f version=0.2.1 -f dry_run=false \
+  -f version=X.Y.Z -f dry_run=false \
   -f evidence_b64="$(base64 < test_outputs/harness/release-evidence.json | tr -d '\n')"
 ```
 

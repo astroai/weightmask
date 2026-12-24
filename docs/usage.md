@@ -51,8 +51,8 @@ than ignoring it. A flat or dark MEF shorter than the science MEF is an error
 (a unit flat would silently produce unflat-fielded weights) or, for the dark, a
 warning, since only hot-pixel rejection is lost. If the bad-mask cache
 directory is not writable -- a read-only VOSpace flat, typically -- the run
-still succeeds but says so, because the ~20 s/HDU median filter is then
-recomputed every time.
+still succeeds but says so, because the bad-pixel mask of the flat is then
+computed again every time.
 
 ### Persistence priors
 
@@ -76,8 +76,10 @@ weightmask science.fits --config weightmask.yml \
 OR'd into `BAD`. `--dark_image` ORs hot pixels into `BAD`, using
 `dark_masking.hot_sigma` (default 8). Both, and the MEF
 `dead_ccd_*` veto, are CLI/MEF orchestration: single-array `process_image`
-does not take a dark or keep-map. Without a flat, `F = 1` and flat-based `BAD`
-detection is skipped.
+takes ready-made bad-pixel masks instead (see [api.md](api.md#weightmaskprocess)).
+Without a flat, `F = 1` and flat-based `BAD` detection is skipped. Dead pixels then
+keep their weight unless `--badpix_mask` marks them or the frame holds 0 there: zeros
+under a bright sky are `NO_DATA` (`no_data.zero_sky_sigma`, default 5).
 
 `dark_masking.hot_sigma` selects positive dark outliers above the HDU median
 in robust-sigma units (default 8). Zero and negative dark values are valid;
@@ -194,6 +196,10 @@ A line that is bright beside a saturated star and faint away from it is one of
 the star's diffraction spikes and is not masked. The price is a trail that runs
 within a few degrees along a spike and through its star: unless it is bright
 compared with the spike it is lost (in simulations, at 8 sigma but not at 20).
+
+`mask_params.edge_band` drops a long line that stays within 32 pixels of a side of the
+chip, where the response of the CCD ripples. A trail that leaves the frame crosses that
+band and is kept.
 
 `max_premasked_fraction` drops a
 streak component lying mostly inside the mask the earlier stages already
@@ -395,12 +401,9 @@ not reproduce the calibrated sky and upstream exclusions used by
 `process_image`. Production-input evidence comes from the capture helper in
 `benchmarks/production_inputs.py`; these two forms of evidence are distinct.
 
-For a direct `weightmask.streaks.detect_streaks` call, setting `debug: true` in
-the detector config puts the per-stage evidence (candidates, accepted lines with
-angle/rho/confidence, which passes ran) into that config's `['_last_run']`.
-`process_image` copies the `streak_masking` config, so it does not expose those
-diagnostics to the caller. Its returned `header_info['timings']` reports stage
-durations.
+The `header_info` that `process_image` returns holds the evidence of each streak
+stage in `header_info["streaks"]` (candidates, accepted lines with angle, rho and
+confidence, which passes ran) and the stage durations in `header_info["timings"]`.
 
 ### Quality bits
 
@@ -443,9 +446,9 @@ ivar = g² F² / (S g F + RN²)
 ```
 
 Flat-fielded Poisson weight. Exact Poisson plus read noise at `F = 1`.
-Canonical `weightmask.yml` then adds
-`flat_rel_noise: 0.003` and `rescale_variance: true`. Omit those
-keys and you get the bare formula.
+The packaged configuration then adds
+`flat_rel_noise: 0.003` and `rescale_variance: true`. For the bare formula, set
+them to `0` and `false`; a key that a configuration omits keeps its packaged value.
 
 ### Python
 
@@ -466,6 +469,6 @@ flat = fits.getdata("flat.fits", ext=1)
 mask, ivar, weight, confidence, sky, header_info = process_image(sci, hdr, flat, config)
 ```
 
-That call is one array. Dark frames, keep-maps, and dead-CCD veto live on the
-CLI/MEF path. Exposure-global confidence rescale also does, and only when the
+That call is one array. Dark frames, keep-map files, and the dead-CCD veto live on
+the CLI/MEF path. Exposure-global confidence rescale also does, and only when the
 primary map is confidence.

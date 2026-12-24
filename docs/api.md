@@ -63,9 +63,17 @@ from weightmask.process import process_image
 mask, ivar, weight, confidence, sky, header_info = process_image(data, hdr, flat_data, config, tile_size=1024)
 ```
 
-Single-array entry: no dark, keep-map, or MEF dead-CCD veto. Pass a real flat
-or flat-based `BAD` is skipped (`F = 1`). Use the CLI (`weightmask.cli.run_pipeline`)
-for those extra `BAD` sources and MEF orchestration.
+Single-array entry: no dark, keep-map file, or MEF dead-CCD veto. Pass a real flat,
+or `None` to skip the flat-based `BAD` (`F = 1`). Use the CLI
+(`weightmask.cli.run_pipeline`) for those extra `BAD` sources and MEF orchestration.
+
+Three optional boolean arrays of the shape of the image take ready-made masks:
+
+| Argument | Meaning of `True` |
+|---|---|
+| `bad_mask` | `BAD`. Replaces the search in the flat |
+| `badpix_mask` | `BAD`, added to the search in the flat. The CLI's `--badpix_mask` file has the opposite sense (`0` = bad) |
+| `detector_prior` | Withheld from the streak search, as with `--persistence`. Sets no bit |
 
 `process_image()` returns `(mask, ivar, weight, confidence, sky, header_info)`,
 where `header_info` includes:
@@ -76,12 +84,16 @@ where `header_info` includes:
 | `contract_product` | `WeightMaskProduct` |
 | `sky_cards` | `SKYMESH` header cards when `output_params.sky_format: mesh` |
 | `timings` | Per-stage wall-clock seconds |
+| `streaks` | What each streak stage found and accepted (absent when `streak_masking.enable` is false) |
+| `SAT_LVL`, `SAT_METH` | Saturation level in ADU, and the method that found it |
+| `GAIN_SRC` | Header keyword of the gain, or `GAINA+GAINB` |
 
 Science input must be a nonempty 2-D array; supplied bad masks must match its
 shape and are interpreted as boolean pixel masks. Invalid shapes raise
 `ValueError`; a frame no background estimator can model raises `RuntimeError`;
 a failed detection stage raises `weightmask.errors.StageFailure`. Non-finite
-science pixels receive `NO_DATA` and zero weight.
+science pixels, and pixels that hold 0 under a bright sky (`no_data.zero_sky_sigma`),
+receive `NO_DATA` and zero weight.
 `tile_size` caps flat-mask tiles, with smaller tiles on small images.
 
 ## Bits and polarity

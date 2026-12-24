@@ -1,9 +1,10 @@
 # Installation
 
-weightmask supports Python 3.10 or newer on Linux. CI runs the package smoke
-test on Python 3.10 through 3.13 and the full test suite on Linux with Python
-3.13. Runtime dependency floors are numpy 1.25, astropy 5.0, fitsio 1.3.0,
-scipy 1.9, scikit-image 0.20, sep 1.2, PyYAML 6.0, and astroscrappy 1.2.
+weightmask supports Python 3.10 or newer on Linux. CI installs the package and
+runs its tests on Python 3.10 through 3.14, and the full test suite, with the
+benchmark and release tools, on Python 3.14. Runtime dependency floors are
+numpy 1.25, astropy 5.0, fitsio 1.3.0, scipy 1.9, scikit-image 0.20, sep 1.2,
+PyYAML 6.0, and astroscrappy 1.2.
 
 ## pip (PyPI)
 
@@ -12,7 +13,10 @@ pip install weightmask
 weightmask --help
 ```
 
-The optional torchfits adapter can be installed with:
+On Python 3.14, pip builds `sep` from source, because sep 1.4.1 has no wheel for
+it. That needs a C compiler. conda-forge has a build (see [conda](#conda)).
+
+The optional torchfits adapter can be installed with (Python 3.11 or newer):
 
 ```bash
 pip install "weightmask[torchfits]"
@@ -75,16 +79,15 @@ weightmask --help
 ## conda
 
 ```bash
-conda create -n weightmask python=3.10
+conda create -n weightmask -c conda-forge python=3.14 \
+  numpy astropy fitsio scipy scikit-image sep pyyaml astroscrappy
 conda activate weightmask
-conda install numpy astropy fitsio scipy scikit-image sep pyyaml
-pip install astroscrappy
 pip install weightmask
 weightmask --help
 ```
 
-A YAML config is required at run time. Unknown top-level YAML sections are
-rejected.
+The bundled configuration is used unless `--config` overrides part of it.
+Unknown keys are rejected.
 
-If `sep` fails to compile, install a pre-built wheel or `conda install sep`.
+If `sep` fails to compile, `conda install -c conda-forge sep` has a pre-built one.
 Issues: [github.com/astroai/weightmask/issues](https://github.com/astroai/weightmask/issues).

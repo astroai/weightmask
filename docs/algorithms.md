@@ -14,8 +14,9 @@ default and does not zero weight. `BAD`, `SAT`, `CR`, `STREAK`,
 
 ## Bad pixels (`BAD`) and missing data (`NO_DATA`)
 
-**What.** Dead or hot pixels, dead columns, blanked CCDs (`BAD`), and
-non-finite science pixels and prescan/overscan regions outside `DATASEC` (`NO_DATA`). They have no usable
+**What.** Dead or hot pixels, dead columns and dead CCDs (`BAD`), and pixels
+without a measurement (`NO_DATA`): non-finite science pixels, prescan/overscan
+regions outside `DATASEC`, and pixels an archive blanked with 0. They have no usable
 sky response and receive zero weight.
 
 **Method.** On a real flat, the median of a local box estimates the illumination.
@@ -29,6 +30,13 @@ uses `F = 1` and skips this flat-based `BAD` step. Pixels outside the header's
 `NO_DATA` (`detect_non_illuminated`), as are non-finite science values. Non-finite
 flat pixels remain `BAD`, including entire invalid tiles.
 
+Calibrated archive frames, such as the `p` files of CFHT MegaCam, hold 0 in dead
+columns, dead spots and lost readouts. These pixels are `NO_DATA` too
+(`detect_blanked_pixels`), or they would pull down the sky and the noise around them.
+In a sky-subtracted or very faint frame 0 is an ordinary value, so the rule applies
+only when the median of the other pixels is at least `no_data.zero_sky_sigma` (5)
+times their robust scatter. 0 switches it off.
+
 These extra `BAD` sources run in the CLI/MEF path (`process_all_hdus`), not in
 single-array `process_image`:
 
@@ -41,7 +49,7 @@ single-array `process_image`:
   calibrated per-amplifier or local baseline.
 - `--badpix_mask`: keep-map (`0` = bad, `1` = good).
 
-**Config.** `flat_masking`, `dark_masking`.
+**Config.** `flat_masking`, `dark_masking`, `no_data`.
 
 ## Saturation and bleed (`SAT`)
 
@@ -106,7 +114,7 @@ Laplacian does not see. A component over `max_component_area` is kept when it is
 thin track that does not touch the pixels masked before, and half of its pixels pass
 the contrast cut.
 
-Pixels more than 5 sky RMS below the sky, such as those of a dead column, are filled
+Pixels more than 5 sky RMS below the sky, such as those of an unmasked dead column, are filled
 from their neighbours in the copy of the image that this stage works on. Their edge
 would make the good pixels on both sides look like a cosmic ray.
 
@@ -161,6 +169,12 @@ otherwise, because the pieces of a spike are short and uneven. Measured on the f
 [issue 80](https://github.com/astroai/weightmask/issues/80), the spikes of two
 saturated stars on CFHT MegaCam fall as `r` to the power -3 between 230 and 470
 pixels from the star, split into arms that leave the pixel rows by 1 to 2.5 degrees.
+
+A line that stays within `edge_band` pixels (32) of a side of the lit area, and is
+longer than four times that, is dropped too. The response of a CCD ripples there: on
+one chip of a MegaCam exposure the outermost columns stand 0.6 sky RMS above the sky
+over their whole height. Prescan and overscan, masked as `NO_DATA`, are not part of
+the lit area.
 
 Refits must retain the required along-trail support before a narrower strip can
 replace the current fit. The supplied config groups Hough support across gaps
@@ -218,7 +232,7 @@ That expression is the core plane. Canonical `weightmask.yml` then adds
 `(S g F · rel)²` before flat division, or `(S · rel)²` to the calibrated ADU²
 variance, with `rel` increased where the flat is below its median.
 `rescale_variance` then scales the plane so background SNR has robust standard
-deviation 1. Omit those keys and the in-code fallbacks leave both off. All three
+deviation 1. Set them to `0` and `false` to turn both off. All three
 variance methods estimate background-only variance.
 
 Weight is masked inverse variance. Confidence is that weight divided by its
@@ -226,8 +240,8 @@ configured percentile (default 99th), clipped to `[0, 1]` unless
 `confidence_params.scale_to_100` is true. `normalize_scope: per_exposure` is
 applied once to unclipped weights by the MEF CLI only when the primary map is confidence
 (`output_map_format: confidence`); the canonical YAML writes weight, so that
-rescale is a no-op. Single-array `process_image` does not apply it. The in-code
-fallback is `per_hdu`. Exposure normalization samples at most 20,000 positive
+rescale is a no-op. Single-array `process_image` does not apply it. The other
+scope is `per_hdu`. Exposure normalization samples at most 20,000 positive
 weights per HDU; it approximates the exposure percentile and gives similar
 influence to differently sized HDUs.
 

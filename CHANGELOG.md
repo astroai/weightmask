@@ -25,6 +25,8 @@ with known truth; the new defaults have not been qualified on real frames yet.
 
 ### Changed
 
+- Python 3.14 is supported, and the project's own environment runs on it. CI runs the
+  package's tests on Python 3.10 through 3.14. On 3.14, pip builds `sep` from source.
 - `cosmic_ray.objlim` is 5 instead of 15. At 15 a hit whose charge had diffused
   into the next pixels was taken for a star.
 - New `cosmic_ray.wing_sigma` (3): pixels that touch a cosmic ray and stand that
@@ -53,6 +55,10 @@ with known truth; the new defaults have not been qualified on real frames yet.
 - A trail of steady brightness that ends inside the frame is scored over its own
   length. Over the whole chord it scored too low to be kept on a frame with many
   masked pixels. Simulated trails of 1000 pixels are now found from 1.5 sigma.
+- The outermost columns of a chip are no longer flagged as `STREAK` when they stand
+  above the sky over its whole height. New `streak_masking.mask_params.edge_band` (32
+  pixels): a long line inside this band along a side is dropped. On one of the 40 CCDs
+  of the MegaCam exposure 2079618p, 0.3.0 lost 19,487 good pixels that way.
 - A bright trail blended with a saturated star is masked as a trail. The ellipse
   drawn from the moments of the blend covered hundreds of pixels of good sky on
   both sides with `DETECTED` and hid the trail from the streak stage. Any object of
@@ -62,6 +68,13 @@ with known truth; the new defaults have not been qualified on real frames yet.
   sigma instead of 63% (simulated). Tracks longer than
   `cosmic_ray.max_component_area` pixels are kept when they are thin and clear of
   the pixels masked before.
+- Pixels that an archive blanked with 0 get `NO_DATA`. The calibrated files of CFHT
+  MegaCam hold 0 in dead columns, dead spots and lost readouts, up to 116,000 pixels
+  per CCD. Without a flat they passed for good sky with full weight, and pulled down
+  the sky and the noise around them: beside one such block (2079618p, ccd06) the sky
+  was about 20 ADU too low and 17,317 good pixels got no weight. The rule applies
+  when the sky is at least `no_data.zero_sky_sigma` (new, 5) times its scatter above
+  0, so sky-subtracted frames are left alone.
 - Good pixels beside a dead column are no longer taken for cosmic rays when the
   column is not masked as `BAD`, for instance without a flat.
 - L.A.Cosmic gets the saturation level in electrons, as it expects, and not in ADU.

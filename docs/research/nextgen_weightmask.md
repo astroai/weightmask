@@ -6,7 +6,7 @@
 
 This is a dated research proposal, not a description of the released API.
 The product, configuration, and Python sketches below are proposed additions.
-For the supported 0.2.1 surface, see [../api.md](../api.md).
+For the supported API, see [../api.md](../api.md).
 
 ## Executive summary
 
