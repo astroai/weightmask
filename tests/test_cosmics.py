@@ -129,6 +129,32 @@ class TestCosmics(unittest.TestCase):
         self.assertGreater(np.mean(self._detect(frame, sky, rms)[rows, cols]), 0.95)
         self.assertFalse(self._detect(frame, sky, rms, existing=upstream)[rows, cols].any())
 
+    def test_the_good_pixels_beside_a_dead_column_are_no_track(self):
+        frame, sky, rms = self._noise_frame(size=256)
+        dead = np.zeros(frame.shape, dtype=bool)
+        dead[:, 60] = dead[40:, 120:124] = True
+        frame[dead] = 0.0
+        frame[:, 180] *= 0.6
+        frame[:, 200] = np.nan
+        frame[100, 59] += 3000.0
+        alone = self._detect(self._noise_frame(size=256)[0], sky, rms)
+
+        mask = self._detect(frame, sky, rms)
+
+        self.assertTrue(mask[100, 59])
+        self.assertLess(np.count_nonzero(mask & ~alone), 12)
+
+    def test_one_bright_pixel_does_not_carry_a_long_faint_line(self):
+        frame, sky, rms = self._noise_frame()
+        line = np.zeros(frame.shape, dtype=bool)
+        line[20:100, 64] = True
+        frame[50, 64] += 3000.0
+        config = {"psf_aware": False, "wing_sigma": 0, "faint_cr": {"enable": False}}
+
+        with patch("weightmask.cosmics.detect_cosmics", return_value=(line, frame)):
+            self.assertFalse(self._detect(frame, sky, rms, config=config).any())
+            self.assertTrue(self._detect(frame + 200.0 * line, sky, rms, config=config)[line].all())
+
     def test_a_solid_island_above_the_area_cut_is_dropped(self):
         frame, sky, rms = self._noise_frame()
         island = np.zeros(frame.shape, dtype=bool)

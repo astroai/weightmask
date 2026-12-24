@@ -62,6 +62,8 @@ with known truth; the new defaults have not been qualified on real frames yet.
   sigma instead of 63% (simulated). Tracks longer than
   `cosmic_ray.max_component_area` pixels are kept when they are thin and clear of
   the pixels masked before.
+- Good pixels beside a dead column are no longer taken for cosmic rays when the
+  column is not masked as `BAD`, for instance without a flat.
 - L.A.Cosmic gets the saturation level in electrons, as it expects, and not in ADU.
 - With a flat, the weights no longer step between the two amplifiers of a CCD. A
   flat in counts steps there by the ratio of the two true gains (up to 3.6% on

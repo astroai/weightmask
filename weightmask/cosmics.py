@@ -1,6 +1,6 @@
 import numpy as np
 from astroscrappy import detect_cosmics
-from scipy.ndimage import binary_dilation, binary_erosion, convolve
+from scipy.ndimage import binary_dilation, binary_erosion, convolve, uniform_filter
 from skimage.measure import label, regionprops
 from skimage.morphology import dilation, disk
 
@@ -15,6 +15,33 @@ def _get_psf_peakiness(fwhm):
     x, y = np.mgrid[-1:2, -1:2]
     kernel = np.exp(-(x**2 + y**2) / (2 * sigma**2))
     return (kernel / kernel.sum())[1, 1]
+
+
+# How far below the sky, in units of its RMS, a pixel is dead rather than noisy.
+_HOLE_SIGMA = 5.0
+
+
+def _fill_holes(sci_data, sky_map, bkg_rms_map):
+    """``sci_data`` with the mean of the nearest good pixels where it is not finite or far below the sky.
+
+    L.A.Cosmic does not leave masked pixels out of its Laplacian. A dead column is
+    an edge to it, and the good pixels on both sides pass for one long cosmic ray.
+    """
+    if sky_map is None or bkg_rms_map is None:
+        return sci_data
+    rms = np.where(rms_valid_mask(bkg_rms_map), bkg_rms_map, np.inf)
+    good = np.isfinite(sci_data) & (sci_data >= sky_map - _HOLE_SIGMA * rms)
+    if np.all(good):
+        return sci_data
+    values = np.where(good, sci_data, 0.0).astype(np.float32)
+    filled = np.where(good, sci_data, sky_map).astype(np.float32)
+    left = ~good
+    for size in (3, 5):
+        weight = uniform_filter(good.astype(np.float32), size)
+        near = left & (weight > 0.5 / size**2)
+        filled[near] = uniform_filter(values, size)[near] / weight[near]
+        left &= ~near
+    return filled
 
 
 def _adjust_dynamic_objlim(enabled, existing_mask, objlim):
@@ -98,8 +125,9 @@ def _filter_components(
 
     ``max_area`` is there for star cores and bleed edges. A grazing particle
     leaves a track of any length, so with ``tracks_off`` (the upstream mask) a
-    larger component is kept when it is a thin line, with no solid 3x3 block, and
-    comes no closer than 3 pixels to that mask.
+    larger component is kept when it is a thin line, with no solid 3x3 block, that
+    comes no closer than 3 pixels to that mask, and its median pixel, not only its
+    peak, passes the gate.
     """
     labeled = label(np.ascontiguousarray(crmask, dtype=np.uint8), connectivity=2)
     filtered = np.zeros(crmask.shape, dtype=bool)
@@ -128,7 +156,8 @@ def _filter_components(
             if major_length / max(minor_length, 1e-9) < min_elongation:
                 continue
         rows, cols = region.coords[:, 0], region.coords[:, 1]
-        snr = np.nanmax(contrast[rows, cols] / np.maximum(safe_rms[rows, cols], 1e-6))
+        snr = contrast[rows, cols] / np.maximum(safe_rms[rows, cols], 1e-6)
+        snr = np.nanmax(snr) if region.area <= max_area else np.nanmedian(snr)
         if np.isfinite(snr) and snr >= min_contrast:
             filtered[rows, cols] = True
     return filtered
@@ -226,6 +255,7 @@ def detect_cosmic_rays(
     """
     cfg = section_config("cosmic_ray", config)
     faint_cfg = cfg["faint_cr"]
+    sci_data = _fill_holes(sci_data, sky_map, bkg_rms_map)
     sigclip = cfg["sigclip"]
     objlim = _adjust_dynamic_objlim(cfg["dynamic_objlim"], existing_mask, cfg["objlim"])
     primary_niter = cfg["niter"]

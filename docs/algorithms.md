@@ -103,7 +103,12 @@ star. The shipped 5 is astroscrappy's own default; the PSF gate above does the
 work of keeping stars. `wing_sigma` then adds the
 pixels that touch a hit and stand that many sky RMS above the sky, which the
 Laplacian does not see. A component over `max_component_area` is kept when it is a
-thin track that does not touch the pixels masked before.
+thin track that does not touch the pixels masked before, and half of its pixels pass
+the contrast cut.
+
+Pixels more than 5 sky RMS below the sky, such as those of a dead column, are filled
+from their neighbours in the copy of the image that this stage works on. Their edge
+would make the good pixels on both sides look like a cosmic ray.
 
 **Config.** `cosmic_ray`.
 
