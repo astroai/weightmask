@@ -60,19 +60,23 @@ computed again every time.
 
 The input should be detrended: bias, dark and flat applied. A raw frame runs, but shows
 its bad columns and the response of each pixel, and some of that can become `STREAK` or
-`DETECTED`. Its overscan is left out when the header has `DATASEC`. Otherwise cut it off
-first, or the good pixels beside it can become `STREAK`.
+`DETECTED`. Its overscan is left out when the header has a `DATASEC` that fits the image.
+Otherwise cut it off first, or the good pixels beside it can become `STREAK`.
 
-The sky may be subtracted already. The masks and weights are then those of the frame with
-its sky, because the noise is measured. A stack, or a frame whose pipeline has removed the
-cosmic rays, can be run with `cosmic_ray: {niter: 0, faint_cr: {enable: false}}`. Pixel
-values must be linear in flux. A file with 3-D images has to be split into 2-D ones first.
+The sky may be subtracted already. The masks and weights are then nearly those of the frame
+with its sky, because the noise is measured. Only pixels blanked with 0 cannot be told from
+the sky any more: set them to NaN, or name them in a keep-map. A stack, or a frame whose
+pipeline has removed the cosmic rays, can be run with
+`cosmic_ray: {niter: 0, faint_cr: {enable: false}}`. Pixel values must be linear in flux. A
+file with 3-D images has to be split into 2-D ones first.
 
 ### Persistence priors
 
 `--persistence` builds a per-CCD column/row prior from other exposures of the
-same detector. It is a **prior on the streak detector only**: those pixels are
-withheld from streak detection so detector-fixed structure is not reported as a
+same detector. Give it two or more: a column or row counts when it is bright in two of
+them. CCDs are matched by `CCDNAME` (or `CCDNAM`) and shape, and the run warns when an
+HDU has no match. The prior acts on the **streak detector only**: those pixels are
+withheld from it so detector-fixed structure is not reported as a
 sky trail. They are *not* bad pixels -- they keep their normal weight and carry
 no quality bit, because the flux really was recorded there.
 
@@ -158,7 +162,8 @@ Each output HDU is named after the CCD identifier from its header (`MAP_8341-7-5
 (`Marconi/EEV CCD42-90`), which is the same for every HDU in the file, so it
 would give all products one EXTNAME. When several images share an identifier, as
 in raw files with one HDU per amplifier, the HDU index is added
-(`MAP_BI5-36-4k-2-HDU1`). Product HDU order still follows the input,
+(`MAP_BI5-36-4k-2-HDU1`). The other cards of the input header are copied, except those
+that describe its pixels: `BUNIT` stays on the sky only. Product HDU order still follows the input,
 and files whose headers carry no per-CCD identifier fall back to the positional
 name (`MAP_HDU1`).
 
@@ -166,7 +171,7 @@ name (`MAP_HDU1`).
 
 One flat HDU's bad-pixel mask depends only on that flat HDU and the
 `flat_masking` settings. It is therefore computed once (under a second on a
-9.8 Mpix CCD; about 20 s before 0.4.0)
+9.8 Mpix CCD; about 27 s before 0.4.0)
 and reused by every exposure processed through the same flat:
 
 ```yaml
@@ -457,6 +462,7 @@ weightmask-reconstruct-sky sky_mesh.fits -o sky_full.fits --hdu 1
 Mesh output requires a SEP background result with a usable box size. If the
 configured background method is not SEP, or SEP falls back to a global/median
 background without mesh geometry, `sky_format: mesh` falls back to a full-resolution sky map.
+So does a raw frame with a step between its two amplifiers, which a mesh cannot hold.
 The run prints a warning, omits `SKYMESH` cards, and the output remains
 `<primary_stem>.sky.fits`; this is an intentional compatible fallback, not an
 error.

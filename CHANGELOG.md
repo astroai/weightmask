@@ -102,39 +102,68 @@ five of them with their own flats and masks. Trails were identified by eye.
   0, so sky-subtracted frames are left alone.
 - Columns that hold a wrong level in the image alone are `BAD` now. In MegaCam exposure
   2501491p, over 100 columns hold twice the sky, most beside a blanked one. They got
-  `STREAK` together with the good pixels beside them, or passed for good sky. The new
+  `DETECTED`, which leaves the weight as it is, and on some CCDs so did three quarters of
+  the good pixels. The new
   `bad_columns.sigma` (5 sky RMS, 0 disables) applies to one or two columns that differ
   sharply from their neighbours over 128 rows or more.
-- Good pixels beside a dead column are no longer taken for cosmic rays when the
-  column is not masked as `BAD`, for instance without a flat.
 - L.A.Cosmic gets the saturation level in electrons, as it expects, and not in ADU.
 - Cosmic rays are judged by the measured noise of the sky. L.A.Cosmic derived the noise from
-  the pixel values, which is far too little once the sky is subtracted: on two MegaCam CCDs
-  that added 11,000 to 14,000 wrong `CR` pixels each, and on a Pan-STARRS stack 78,799.
-  Now a frame gets the same mask with and without its sky, and the stack 394 pixels.
+  the pixel values, which is far too little once the sky is subtracted. On two sky-subtracted
+  MegaCam CCDs 0.3.0 gave `CR` to 9,107 and 8,337 pixels, and to 1,845 and 1,558 when the
+  sky was left in. Now it is 4,159 and 4,048 without the sky, 4,093 and 3,847 with it. On a
+  Pan-STARRS stack `CR` goes from 28,988 pixels to 394.
 - Stars that hardly fill more than one pixel are no longer taken for cosmic rays. The gate
   that protects stars measures how sharp they are on the image itself, and allows for noise when
-  they are sharper than 2.4 pixels FWHM. On a crowded ZTF frame with stars of 1.7 pixels, whose
-  stars are confirmed by a second epoch, `CR` goes from 18,954 pixels to 79; on a Hubble
-  WFC3/IR frame from 3,908 to 421, most of them on or beside bad pixels. Where cosmic rays
-  outnumber the stars each bright peak is judged by itself: on two Hubble ACS exposures 18 of
-  235 bright stars lose their peak, not 69.
-- Half of a bright trail no longer goes missing where it passes a very bright star. Of two
-  fitted lines the narrower one won even when it covered only half as much of the trail.
+  they are sharper than 2.4 pixels FWHM. On two crowded ZTF frames of one field with stars of
+  1.7 pixels, `CR` goes from 2,642 and 1,329 pixels to 79 and 66.
+- Far more cosmic rays are found where they outnumber the stars. In two Hubble ACS exposures of
+  one field, compared with each other, `CR` holds 98% of the cosmic-ray pixels above 20 sky RMS
+  and 96% of those from 10 to 20, instead of 61% and 7%. Of the 235 brightest stars 18 lose
+  their peak instead of 13.
+- A bright trail that passes a very bright star is masked on both sides of it. On one MegaCam
+  CCD `STREAK` goes from 1,353 pixels to 118,760.
 - The inverse variance of a sky-subtracted frame follows the light that was subtracted. It
-  depended on what was left of the sky, and overrated the noise by up to a factor of 3 in
-  parts of a MegaCam CCD.
+  depended on what was left of the sky: in parts of one MegaCam CCD it was 12% from the one
+  measured with the sky, and is within 2% now.
+- More saturated pixels get `SAT`. The division by the flat spreads them over a few percent, and
+  often only the highest value that many of them share was flagged, or no pixel at all once the
+  sky was subtracted. On 348 CCDs of nine MegaCam exposures 2.70 million pixels lie above the
+  level that is found now, and 2.16 million above the former one. Bleed growth used to make up
+  for most of the difference, but not on sky-subtracted frames: on 2514827p ccd03 without its
+  sky, `SAT` goes from 0 pixels to 52,483.
+- The header's `SATURATE` counts even when a hot pixel lies far above it.
 - A gain of 1 is used for pixels in electrons (`BUNIT`), and ZTF's `READNOI` is read.
 - The sky RMS no longer dips, even below 0, beside an area with far more scatter. On a raw
   OmegaCAM frame that cost 56 columns of good sky their weight.
-- The step between the two bias levels of a raw frame is no longer flagged as `STREAK`
-  (253,200 pixels on one MegaCam exposure). Raw frames are still not what this package is for.
+- The empty border of a mosaic no longer counts as crowding, which made the sky one number
+  over the whole image. In a crowded field where more than half of every box is masked, the sky
+  is the median of the free pixels, and no longer 0.
+- An object larger than the buffer of SEP (300,000 pixels), such as a nebula or the core of a
+  cluster, no longer stops the run.
+- The step between the two bias levels of a raw frame is taken out before the sky is measured.
+  On six CCDs of a raw MegaCam exposure `DETECTED` covers 15% of the pixels instead of 41%.
+  Raw frames are still not what this package is for.
 - Files of other cameras that stopped the run after all its work. Header cards without a
   keyword (Hubble) are skipped. In a file with images named `SCI` only those are
   processed, not the errors and quality flags beside them. Images that share a
   `CCDNAME`, one per amplifier (raw Gemini GMOS), get the HDU index in their `EXTNAME`,
   and `--persistence` tells them apart. A missing output directory is reported at the
   start.
+- `--persistence` works with compressed exposures (`.fits.fz`), which it left out without a word,
+  and the run warns when an HDU has too few other exposures to compare. In images of whole
+  numbers it no longer takes many good columns for outliers.
+- A sky mesh (`output_params.sky_format: mesh`) can be written again. The check before the
+  products are published refused every one. A raw frame with a step between its amplifiers
+  gets the full map.
+- A dark in whole numbers with little noise no longer makes much of the CCD `BAD`.
+- A `DATASEC` that belongs to another array is ignored with a warning: one that reaches beyond
+  the image, as in a cutout, or that covers half of it or less, as in a mosaic with the header
+  of its first CCD. Good pixels got no weight that way.
+- Products no longer repeat the `BLANK` of the image, and only the sky keeps its `BUNIT`.
+- An image with a side below 8 pixels is refused. It could crash Python. A flat, a dark or a
+  keep-map without an image in the HDU that is needed stops the run with a message that names it.
+- `streak_masking.mask_params.rotation_interpolation_order` takes 0 or 1. With 2 to 5 no trail
+  was ever found.
 - With a flat, the weights no longer step between the two amplifiers of a CCD. A
   flat in counts steps there by the ratio of the two true gains (up to 3.6% on
   CFHT MegaCam); the noise of the calibrated sky does not. The step went into the

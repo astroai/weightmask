@@ -27,8 +27,9 @@ taken only for the rest. Optional column detection marks low-response
 columns from the derivative of the column median. With no flat, the pipeline
 uses `F = 1` and skips this flat-based `BAD` step. Pixels outside the header's
 `DATASEC` bounding box (when smaller than the HDU array) are flagged as
-`NO_DATA` (`detect_non_illuminated`), as are non-finite science values. Non-finite
-flat pixels remain `BAD`, including entire invalid tiles.
+`NO_DATA` (`detect_non_illuminated`), as are non-finite science values. A `DATASEC`
+that reaches beyond the image, or covers half of it or less, is ignored: it describes the frame before it was
+trimmed, or one CCD of a mosaic. Non-finite flat pixels remain `BAD`, including entire invalid tiles.
 
 Calibrated archive frames, such as the `p` files of CFHT MegaCam, hold 0 in dead
 columns, dead spots and lost readouts. These pixels are `NO_DATA` too
@@ -54,7 +55,9 @@ single-array `process_image`:
   is flagged entirely.
 - `--dark_image`: dark values above the HDU median plus `hot_sigma` times
   the robust scatter (`1.4826 × MAD`), and non-finite dark values, become `BAD`
-  using `dark_masking.hot_sigma` (default 8). A zero dark is valid. This criterion assumes
+  using `dark_masking.hot_sigma` (default 8). When more than half of the pixels of an
+  integer dark hold one value, its MAD is 0, and the scatter is the largest that
+  rounding can hide in this way (0.74 ADU). A zero dark is valid. This criterion assumes
   a mostly healthy HDU with a uniform pedestal; structured darks need a
   calibrated per-amplifier or local baseline.
 - `--badpix_mask`: keep-map (`0` = bad, `1` = good).
@@ -66,10 +69,14 @@ single-array `process_image`:
 **What.** Pixels at the analog full well, plus charge that bloomed along the
 column.
 
-**Method.** A guarded histogram clump on the high-ADU tail, then a plateau-tail
-percentile if that clump fails the guard, then the first present header
+**Method.** A guarded histogram clump on the high-ADU tail, then the highest value that
+many pixels share if that clump fails the guard, then the first present header
 keyword in `saturation.keyword` as an advisory fallback, then
-`effective_full_scale` / `fallback_level`. Saturated cores
+`effective_full_scale` / `fallback_level`. The division by the flat and the
+subtraction of the sky spread the saturated pixels over a few percent. When they pile up
+below the level found this way, the level moves down to the start of the pile-up: the lowest
+bin of 2% of full scale with at least 20 pixels and five times as many as the bins
+below it. Saturated cores
 are grown up and down the CCD column until the data fall back toward sky, then
 dilated horizontally (`bleed_grow_horizontal`).
 
@@ -86,9 +93,11 @@ archive storage.
 zero skips the object-mask refinement while retaining preliminary and final sky
 estimation.
 The explicit median-filter method fills excluded pixels from their nearest
-valid neighbors before filtering. Fallbacks when SEP cannot run: crowded frames (`mask_threshold` is a masked
-*fraction*, not an object cut) switch to global SEP; failed mesh retries go
-to `robust_median_fallback`, then optional `smooth_surface`. `median_filter`
+valid neighbors before filtering. Fallbacks when SEP cannot run: crowded frames (`mask_threshold` is the masked
+*fraction* of the pixels that hold data, not an object cut) switch to global SEP. SEP measures a box only when
+half of its pixels are free. If no box is, larger boxes are tried up to `max_box_size`.
+When these fail too, the sky is the median of the free pixels
+(`robust_median_fallback`), then optional `smooth_surface`. `median_filter`
 is an explicit method, not a fallback rung. Negative interpolation overshoots
 next to bright masks can be filled from neighbors when the science pixels
 agree with the fill (`dip_repair_*`). The RMS map dips in the same way beside a box
@@ -232,8 +241,9 @@ one chip of a MegaCam exposure the outermost columns stand 0.6 sky RMS above the
 over their whole height. Prescan and overscan, masked as `NO_DATA`, are not part of
 the lit area.
 
-Refits must retain the required along-trail support before a narrower strip can
-replace the current fit. The supplied config groups Hough support across gaps
+A line is fitted more than once. A fit that keeps too little support along the trail
+does not count. Of two others, the one with more rows wins when the other has less than
+90% of them, and the narrower one otherwise. The supplied config groups Hough support across gaps
 of at most 24 observed pixels and discards runs shorter than 8 pixels. Masked
 strip samples are omitted from Hough run selection. After confirmation, the
 fitted band crosses an interior source mask when the same candidate's surviving
