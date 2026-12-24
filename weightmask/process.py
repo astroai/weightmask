@@ -339,7 +339,9 @@ def process_image(
     else:
         header_info["GAIN_SRC"] = _first_present_keyword(sci_hdr, variance_cfg["gain_keyword"])
     variance_flat, variance_gain = flat_data_full, gain if gain_map is None else gain_map
-    amplifiers = None if using_unit_flat else amplifier_sections(sci_hdr, sci_shape)
+    # ``rms_map`` never reads the flat, so there is no step to take out of it.
+    flat_in_use = not using_unit_flat and variance_cfg["method"] != "rms_map"
+    amplifiers = amplifier_sections(sci_hdr, sci_shape) if flat_in_use else None
     with _timed(timings, "variance"):
         if amplifiers is not None:
             # The gain map goes into the flat, so that one gain is left whatever the variance method.

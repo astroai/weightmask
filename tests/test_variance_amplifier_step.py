@@ -160,6 +160,11 @@ class TestProcessImage(unittest.TestCase):
         self.assertGreater(np.mean(mask[:, 238:274] > 0), 0.99)
         self.assertAlmostEqual(self._halves(header, image), 1.0, delta=0.015)
 
+    def test_a_method_that_ignores_the_flat_leaves_it_alone(self):
+        with patch("weightmask.process.level_amplifiers") as leveling:
+            self._run({**self.header, **self.sections}, self.flat, method="rms_map")
+        leveling.assert_not_called()
+
     def test_without_a_flat_nothing_changes(self):
         for with_sections, without in zip(
             self._run({**self.header, **self.sections}, None), self._run(self.header, None)
