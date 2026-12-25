@@ -5,8 +5,10 @@ A skip is not a pass, and this test does not run the MegaCam benches.
 
 import json
 import os
+import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import fitsio
@@ -95,6 +97,19 @@ def _cosmics_failures(tmp, worm, single):
     with patch.object(science_gate, "_run", return_value=(0, "")):
         science_gate._cosmics("fixture.fits", 1, str(tmp), failures, [])
     return failures
+
+
+def test_every_stage_imports_the_package_of_this_checkout(tmp_path, monkeypatch):
+    """The evidence names the checkout's commit, so an installed package must not be tested in its place."""
+    installed = tmp_path / "site" / "weightmask"
+    installed.mkdir(parents=True)
+    (installed / "__init__.py").write_text("")
+    monkeypatch.setenv("PYTHONPATH", str(installed.parent))
+    script = tmp_path / "stage.py"
+    script.write_text("import weightmask; print(weightmask.__file__)")
+    code, output = science_gate._run([sys.executable, str(script)])
+    assert code == 0
+    assert Path(output.strip()).parent == Path(science_gate.ROOT) / "weightmask"
 
 
 def test_re_derived_floors_sit_between_the_baseline_and_the_measurement():

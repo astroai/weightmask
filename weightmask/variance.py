@@ -357,8 +357,9 @@ def _rescale_variance_robust(inv_variance, sci_data, sky_map, obj_mask, epsilon)
     if snr.size < 100:
         return inv_variance
 
-    # Subsample large arrays before calculating global robust statistics
-    step = max(1, snr.size // 100000)
+    # A sample keeps the percentiles cheap. A million pixels fix the scale to 0.25% (rms); 100,000 left the
+    # inverse variance 0.8% off at random.
+    step = max(1, snr.size // 1_000_000)
 
     # Use Interquartile Range for robust stdev
     robust_stdev = 0.7413 * iqr(snr[::step])

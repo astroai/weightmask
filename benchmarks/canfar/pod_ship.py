@@ -190,8 +190,6 @@ def parse_env(pairs: list[str]) -> dict[str, str]:
 def http_session() -> tuple[ssl.SSLContext, object]:
     ctx = ssl.create_default_context()
     ctx.load_cert_chain(CERT)
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
     return ctx, urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx))
 
 

@@ -313,7 +313,7 @@ CONFIG_SCHEMA = {
         "max_elongation": _POSITIVE,
         "handoff_elongated_to_streak": _BOOL,
         "spike_enable": _BOOL,
-        "spike_flux_thresh": _NONNEGATIVE,
+        "spike_flux_thresh": _POSITIVE,
         "spike_length_base": _POSITIVE_INTEGER,
         "spike_width": _POSITIVE_INTEGER,
     },
@@ -379,7 +379,7 @@ CONFIG_SCHEMA = {
             "max_trials": _POSITIVE_INTEGER,
             "max_trails": _POSITIVE_INTEGER,
             "max_component_sigma": _number(0, exclusive_minimum=True, nullable=True),
-            "max_candidates": _POSITIVE_INTEGER,
+            "max_candidates": _integer(2),  # a line needs two points
             "max_rejected": _POSITIVE_INTEGER,
         },
     },
@@ -492,6 +492,8 @@ def _validate_mapping(value, schema, path=""):
             continue
         child_path = f"{path}.{key}" if path else key
         if isinstance(child, dict):
+            if value[key] is None:
+                continue  # a YAML section with nothing under it keeps the defaults
             errors.extend(_validate_mapping(value[key], child, child_path))
         else:
             errors.extend(_validate_rule(value[key], child, child_path))
@@ -551,8 +553,8 @@ def default_config():
 def _merged(base, override):
     merged = dict(base)
     for key, value in override.items():
-        if isinstance(value, dict) and isinstance(base.get(key), dict):
-            merged[key] = _merged(base[key], value)
+        if isinstance(base.get(key), dict) and (value is None or isinstance(value, dict)):
+            merged[key] = _merged(base[key], value or {})
         else:
             merged[key] = value
     return merged

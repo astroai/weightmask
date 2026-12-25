@@ -1,3 +1,8 @@
+import contextlib
+import ctypes
+import sys
+from functools import cache
+
 import numpy as np
 from astroscrappy import detect_cosmics
 from astroscrappy.astroscrappy import (
@@ -27,6 +32,37 @@ _TOUCHING = np.ones((3, 3), dtype=bool)
 _CLEAN_DY, _CLEAN_DX = np.mgrid[-2:3, -2:3]
 _CLEAN_DY = _CLEAN_DY.ravel()
 _CLEAN_DX = _CLEAN_DX.ravel()
+
+
+@cache
+def _openmp_of_astroscrappy():
+    """``omp_get_max_threads`` and ``omp_set_num_threads`` of the OpenMP library astroscrappy uses, or None."""
+    try:
+        library = ctypes.CDLL(sys.modules[sepmedfilt7.__module__].__file__)
+        return library.omp_get_max_threads, library.omp_set_num_threads
+    except (OSError, AttributeError):  # built without OpenMP, as on macOS
+        return None
+
+
+@contextlib.contextmanager
+def _one_openmp_thread():
+    """Keep astroscrappy to the calling thread, and give it its threads back afterwards.
+
+    The search below calls it thousands of times on small boxes. More threads gain nothing there, and each
+    call waits for all of them: with four processes on four cores a CCD took 190 s instead of 2 s.
+    The number belongs to the calling thread, so that HDUs in other threads do not see the change.
+    """
+    openmp = _openmp_of_astroscrappy()
+    if openmp is None:
+        yield
+        return
+    get_threads, set_threads = openmp
+    before = get_threads()
+    set_threads(1)
+    try:
+        yield
+    finally:
+        set_threads(before)
 
 
 def _get_psf_peakiness(fwhm):
@@ -547,6 +583,7 @@ def _clean_meanmask_sparse(cleanarr, clean_var, crmask, mask, bg_cache):
     clean_var[ys, xs] = sv
 
 
+@_one_openmp_thread()
 def _fast_lacosmic_primary(sci_data, existing_mask, satlevel, gain, readnoise, sigclip, objlim, niter, invar=None):
     """Exact replica of ``astroscrappy.detect_cosmics`` for ``sepmed=True, fsmode='median', cleantype='meanmask'``.
 
@@ -628,6 +665,7 @@ def _fast_lacosmic_primary(sci_data, existing_mask, satlevel, gain, readnoise, s
     return crmask1, (cleanarr0, noise0, sp0, dilsatpixels)
 
 
+@_one_openmp_thread()
 def _fast_lacosmic_faint(state, existing_mask, sigclip, objlim):
     """Run a single-iteration faint L.A.Cosmic pass reusing iteration-0 Laplacian and noise maps."""
     cleanarr0, noise0, sp0, dilsatpixels = state

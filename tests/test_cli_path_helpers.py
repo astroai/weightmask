@@ -21,6 +21,7 @@ from weightmask.cli import (
     _validate_output_paths,
     load_configuration,
 )
+from weightmask.config import default_config
 from weightmask.process import _first_present_keyword, _header_lookup
 
 
@@ -71,6 +72,20 @@ class TestLoadConfiguration(unittest.TestCase):
                     path.write_text(text)
                     self.assertIsNone(load_configuration(str(path)))
 
+    def test_an_empty_document_or_section_keeps_the_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "weightmask.yml"
+            for text in ("", "# only a comment\n", "cosmic_ray:\n", "cosmic_ray:\n  # objlim: 5\n  faint_cr:\n"):
+                with self.subTest(document=text):
+                    path.write_text(text)
+                    self.assertEqual(load_configuration(str(path)), default_config())
+
+    def test_a_binary_file_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "image.fits"
+            path.write_bytes(b"SIMPLE  =\xa0\xef\x00")
+            self.assertIsNone(load_configuration(str(path)))
+
     def test_a_missing_file_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(load_configuration(str(Path(tmp) / "absent.yml")))
@@ -115,6 +130,12 @@ class TestValidateOutputPaths(unittest.TestCase):
             link = Path(tmp) / "link.fits"
             os.symlink(science, link)
             self.assertFalse(_validate_output_paths({"map_path": str(link)}, [science]))
+
+    def test_a_bracket_that_cfitsio_would_interpret_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("night[2].fits", "image (1).weight.fits"):
+                with self.subTest(name=name):
+                    self.assertFalse(_validate_output_paths({"map_path": str(Path(tmp) / name)}, []))
 
     def test_empty_top_level_entries_are_skipped(self):
         # ``determine_output_paths`` leaves optional outputs (weight_raw) and

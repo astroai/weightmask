@@ -1,16 +1,71 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 - 2026-12-25
+
+Faster, with the same masks and sky maps, and fixes for faults on unusual input. The weights
+and the inverse variance of a CCD change by one factor, see "Fixed".
+
+Eleven whole public CFHT MegaCam exposures were run with both versions, 424 CCDs in all, two
+of the exposures for the first time. The masks and the sky maps are the same, pixel for pixel.
+With `--nproc 4` on four cores an exposure takes 157 s instead of 273 s on average, and half
+the CPU time. The masks and sky maps of 28 images of other cameras (Hubble, ZTF, Pan-STARRS,
+Gemini GMOS, ESO HAWK-I and OmegaCAM) and of raw MegaCam frames are the same too. Three of
+them are stitched Hubble mosaics.
 
 ### Performance
 
-- The cosmic-ray stage runs 5.9 to 6.9x faster on a single thread (whole MegaCam
-  exposure 2.1 to 2.4x faster, saving ~525 CPU-s per 40-CCD exposure) with
-  bit-identical masks and weights. It computes the full-frame Laplacian and
-  noise map once, reuses them for the faint pass, runs the fine-structure
-  medians and iteration-2 clean/redetect only in padded boxes around
-  above-threshold candidates, uses a cache-tiled SIMD 7-point separable median,
-  and evaluates the post-detection gates sparsely on candidate pixels.
+- The cosmic-ray stage runs about 6 times faster on one thread, with the same masks, by Cail
+  Daley (#86). It computes the Laplacian and the noise map of the frame once and uses them for
+  the faint pass too, runs the medians of the fine structure and the second iteration only in
+  padded boxes around the candidates, uses a separable median that is computed in tiles, and
+  evaluates the gates after the search on candidate pixels only. Options that this search does
+  not cover still run in astroscrappy.
+- That search calls astroscrappy thousands of times on small boxes, and each call started a
+  team of OpenMP threads. It now stays on one thread. Without that, four runs side by side on
+  four cores took about 190 s per CCD in this stage, instead of 2.5 s.
+- Contours that are too short for a trail are dropped before they are traced, which is 2 to 5
+  times faster, and the sample behind the confidence scale is drawn 4 times faster. Both give
+  the same result as before. Workers wait less for each other, because this code held Python's
+  global lock.
+
+### Fixed
+
+- The inverse variance is scaled so that the sky has a scatter of 1. The scatter was measured
+  on 100,000 pixels, which left the inverse variance of each CCD off by 0.8% at random. It is
+  measured on a million now, for 0.25%. Against 0.4.0 the weights of a CCD change by one factor,
+  between 0.977 and 1.019 on the 424 CCDs.
+- Read-only arrays, such as memory maps and the arrays of other libraries, are taken by the
+  Python functions. SEP refuses them, and the sky was one number for the whole image.
+- The masked pixels of a NumPy masked array, image or flat, become `BAD` in `process_image`.
+  Their mask was dropped.
+- An image whose sky lies above 65535, such as a sum of many exposures, is no longer `SAT` as a
+  whole when no header gives a level. Nothing is `SAT` then, and a warning says so.
+- A configuration file or a section of it that holds nothing but comments keeps the packaged
+  defaults. It was an error.
+- These are refused at the start with a message: a binary file as `--config`, and an output name
+  with `[` or `(`, which CFITSIO reads as its own syntax. They ended in a traceback, or in an
+  error after the first CCD was done. `sep_objects.spike_flux_thresh: 0` and
+  `sparse_ransac_params.max_candidates: 1` made the run fail and are not accepted any more.
+- No warning about a negative sky on images whose sky was subtracted before.
+- The cache of the flats' bad-pixel masks can be shared by several machines or containers: its
+  temporary files had names that could collide. They are removed when writing fails.
+- The science gate always tests the package of its own checkout, not an installed one.
+
+### Security
+
+- `benchmarks/canfar/pod_ship.py` checks the certificate of the server. It had this turned off
+  while it sent the user's proxy certificate.
+- `benchmarks/canfar/submit_all.sh` no longer passes the login of the image registry on the
+  command line and into the job.
+- The token of the CI workflow can only read, and its actions are pinned to commits.
+
+None of the three is part of the installed package.
+
+### Known limitations
+
+- Those of 0.4.0 still hold.
+- This release does not claim validated real-trail recall. The label set of the science
+  gate has no independently confirmed trail, so that recall is `n/a`.
 
 ## 0.4.0 - 2026-12-24
 

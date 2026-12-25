@@ -261,7 +261,8 @@ def detect_saturated_pixels(sci_data, sci_hdr, config):
                saturation_level (float): The determined saturation level in ADU.
                sat_method_used (str): Label from the guarded cascade
                ('histogram (guarded)', 'plateau-tail fallback',
-               'header advisory fallback', or 'default guarded fallback').
+               'pile-up', 'header advisory fallback', 'default guarded fallback', or
+               'none (sky above full scale)', whose level is infinite).
                sat_mask_bool (ndarray): Boolean mask where True indicates saturated pixels.
     """
     cfg = section_config("saturation", config)
@@ -281,6 +282,12 @@ def detect_saturated_pixels(sci_data, sci_hdr, config):
         # A repeated value is often the top of the pile-up, where an archive clips it. The header's level
         # can lie above all of it once the sky is subtracted.
         saturation_level, sat_method_used = pile_up, "pile-up"
+    if sat_method_used == "default guarded fallback" and (advisory is None or advisory <= 0):
+        above = np.count_nonzero(finite_data > hist_params["max_upper_factor"] * saturation_level)
+        if above > finite_data.size / 2:
+            # The sky itself is brighter than any counter reads: a sum of exposures, or other units.
+            print("  WARNING: Most pixels lie above full scale, and no header gives a level. No saturation is masked.")
+            saturation_level, sat_method_used = np.inf, "none (sky above full scale)"
     if sat_method_used == "default guarded fallback":
         print(f"  WARNING: Falling back to guarded full-scale saturation level: {saturation_level:.1f} ADU.")
     saturation_level = float(saturation_level)

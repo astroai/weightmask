@@ -369,61 +369,68 @@ class BoundedPrioritySampler:
         if isinstance(max_samples, (bool, np.bool_)) or max_samples <= 0:
             raise ValueError("max_samples must be positive")
         self.max_samples = int(max_samples)
+        self._codes = {}  # of the identities, in the order of their first update
+        self._offsets = {}
         self._priorities = np.empty(0, dtype=np.uint64)
-        self._identity_labels = np.empty(0, dtype=object)
+        self._identity_codes = np.empty(0, dtype=np.intp)
         self._pixel_indices = np.empty(0, dtype=np.uint64)
         self._values = np.empty(0, dtype=np.float64)
-        self._offsets = {}
 
     def update(self, identity, values):
         identity_label = str(identity)
+        code = self._codes.setdefault(identity_label, len(self._codes))
         array = np.asarray(values)
-        flat = array.flat
+        # Slices of ``flat`` are copied element by element.
+        flat = array.reshape(-1) if array.flags.c_contiguous else array.flat
         stream_offset = self._offsets.get(identity_label, 0)
+        pending, pending_size = [], 0
         for start in range(0, array.size, _CONFIDENCE_SAMPLE_CHUNK_SIZE):
             chunk = np.asarray(flat[start : start + _CONFIDENCE_SAMPLE_CHUNK_SIZE])
             offsets = np.flatnonzero(np.isfinite(chunk) & (chunk > 0))
-            if not offsets.size:
-                continue
-            candidate_pixels = offsets.astype(np.uint64) + np.uint64(stream_offset + start)
-            candidate_priorities = _priority_keys(identity_label, candidate_pixels)
+            pixels = offsets.astype(np.uint64) + np.uint64(stream_offset + start)
+            priorities = _priority_keys(identity_label, pixels)
             if self._priorities.size == self.max_samples:
                 # A full sample only ever takes candidates at or below its last priority.
-                contenders = candidate_priorities <= self._priorities.max()
-                offsets, candidate_pixels = offsets[contenders], candidate_pixels[contenders]
-                candidate_priorities = candidate_priorities[contenders]
-                if not offsets.size:
-                    continue
-            candidate_values = chunk[offsets]
-            candidate_identities = np.full(offsets.size, identity_label, dtype=object)
-            priorities = np.concatenate((self._priorities, candidate_priorities))
-            identity_labels = np.concatenate((self._identity_labels, candidate_identities))
-            pixel_indices = np.concatenate((self._pixel_indices, candidate_pixels))
-            sample_values = np.concatenate((self._values, candidate_values))
-            if priorities.size > self.max_samples:
-                cutoff = np.partition(priorities, self.max_samples - 1)[self.max_samples - 1]
-                below = np.flatnonzero(priorities < cutoff)
-                tied = np.flatnonzero(priorities == cutoff)
-                needed = self.max_samples - below.size
-                if tied.size > needed:
-                    tie_order = np.lexsort((pixel_indices[tied], identity_labels[tied]))
-                    tied = tied[tie_order[:needed]]
-                keep = np.concatenate((below, tied))
-                priorities = priorities[keep]
-                identity_labels = identity_labels[keep]
-                pixel_indices = pixel_indices[keep]
-                sample_values = sample_values[keep]
-            self._priorities = priorities
-            self._identity_labels = identity_labels
-            self._pixel_indices = pixel_indices
-            self._values = sample_values
+                contenders = priorities <= self._last_priority
+                offsets, pixels, priorities = offsets[contenders], pixels[contenders], priorities[contenders]
+            if not offsets.size:
+                continue
+            if pending_size + offsets.size > _CONFIDENCE_SAMPLE_CHUNK_SIZE:
+                self._merge(pending)
+                pending, pending_size = [], 0
+            pending.append((priorities, np.full(offsets.size, code), pixels, chunk[offsets]))
+            pending_size += offsets.size
+        if pending:
+            self._merge(pending)
         self._offsets[identity_label] = stream_offset + array.size
+
+    def _merge(self, pending):
+        """Add the candidates in ``pending`` and keep the ``max_samples`` with the lowest priorities."""
+        kept = (self._priorities, self._identity_codes, self._pixel_indices, self._values)
+        planes = [np.concatenate(parts) for parts in zip(kept, *pending)]
+        priorities = planes[0]
+        if priorities.size > self.max_samples:
+            cutoff = np.partition(priorities, self.max_samples - 1)[self.max_samples - 1]
+            below = np.flatnonzero(priorities < cutoff)
+            tied = np.flatnonzero(priorities == cutoff)
+            needed = self.max_samples - below.size
+            if tied.size > needed:
+                tied = tied[self._order(*(plane[tied] for plane in planes[:3]))[:needed]]
+            keep = np.concatenate((below, tied))
+            planes = [plane[keep] for plane in planes]
+        self._priorities, self._identity_codes, self._pixel_indices, self._values = planes
+        self._last_priority = planes[0].max()
+
+    def _order(self, priorities, identity_codes, pixel_indices):
+        """Order by priority, then by the identity's name, then by pixel."""
+        rank = np.empty(len(self._codes), dtype=np.intp)
+        rank[[self._codes[label] for label in sorted(self._codes)]] = np.arange(rank.size)
+        return np.lexsort((pixel_indices, rank[identity_codes], priorities))
 
     def sample(self):
         if not self._priorities.size:
             return self._values
-        order = np.lexsort((self._pixel_indices, self._identity_labels, self._priorities))
-        return self._values[order]
+        return self._values[self._order(self._priorities, self._identity_codes, self._pixel_indices)]
 
 
 def _bounded_percentile(values: np.ndarray, percentile: float) -> float:

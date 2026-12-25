@@ -353,6 +353,16 @@ class TestDipRepair(unittest.TestCase):
         out = _repair_negative_dips(cap_sky, cap_data, cap_rms, np.zeros((50, 50), bool), 5.0, 0.05)
         self.assertTrue(bool((out == -10.0).all()))
 
+    def test_only_a_sky_that_should_be_positive_brings_the_warning(self):
+        noise = np.random.default_rng(0).normal(0.0, 1.0, (50, 50))
+        rms = np.full((50, 50), 10.0)
+        for level, warns in ((0.0, False), (1000.0, True)):
+            sky = noise + level
+            sky[:10] = -5.0
+            with self.subTest(level=level), contextlib.redirect_stdout(io.StringIO()) as out:
+                _repair_negative_dips(sky, sky, rms, np.zeros((50, 50), bool), 5.0, 0.05)
+            self.assertEqual("exceeds repair cap" in out.getvalue(), warns)
+
 
 if __name__ == "__main__":
     unittest.main()

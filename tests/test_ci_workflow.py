@@ -32,6 +32,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import tomllib
+import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
@@ -63,6 +64,17 @@ class TestWorkflowHasNoStaleVersionLiteral(unittest.TestCase):
             _workflow(),
             "the smoke step should compare against weightmask._version, the single declaration",
         )
+
+
+class TestWorkflowIsLockedDown(unittest.TestCase):
+    def test_the_token_can_only_read(self):
+        self.assertEqual(yaml.safe_load(_workflow())["permissions"], {"contents": "read"})
+
+    def test_actions_are_pinned_to_a_commit(self):
+        """A tag can be moved to other code; a commit cannot."""
+        used = re.findall(r"uses:\s*(\S+)", _workflow())
+        self.assertTrue(used)
+        self.assertEqual([action for action in used if not re.search(r"@[0-9a-f]{40}$", action)], [])
 
 
 class TestLintCannotWalkThePixiEnvironment(unittest.TestCase):

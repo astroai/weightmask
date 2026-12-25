@@ -76,7 +76,8 @@ keyword in `saturation.keyword` as an advisory fallback, then
 subtraction of the sky spread the saturated pixels over a few percent. When they pile up
 below the level found this way, the level moves down to the start of the pile-up: the lowest
 bin of 2% of full scale with at least 20 pixels and five times as many as the bins
-below it. Saturated cores
+below it. When most pixels lie above full scale and no header gives a level, as in a sum of
+many exposures, there is no saturation level and nothing gets `SAT`. Saturated cores
 are grown up and down the CCD column until the data fall back toward sky, then
 dilated horizontally (`bleed_grow_horizontal`).
 

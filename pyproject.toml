@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "weightmask"
-version = "0.4.0"
+version = "0.4.1"
 authors = [
   { name="Seb Fabbro", email="sebfabbro@gmail.com" },
 ]
@@ -41,7 +41,7 @@ torchfits = ["torchfits>=1.1.3"]
 [project.urls]
 Homepage = "https://github.com/astroai/weightmask"
 Issues = "https://github.com/astroai/weightmask/issues"
-Changelog = "https://github.com/astroai/weightmask/blob/v0.4.0/CHANGELOG.md"
+Changelog = "https://github.com/astroai/weightmask/blob/v0.4.1/CHANGELOG.md"
 Source = "https://github.com/astroai/weightmask"
 PyPI = "https://pypi.org/project/weightmask/"
 

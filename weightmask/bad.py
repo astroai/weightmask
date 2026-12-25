@@ -1,7 +1,9 @@
+import contextlib
 import hashlib
 import json
 import os
 import re
+import uuid
 
 import numpy as np
 from scipy.ndimage import label, median_filter, uniform_filter
@@ -257,7 +259,7 @@ def flat_bad_mask_cache_file(flat_cfg, flat_path, hdu_index, shape):
 def compute_flat_bad_mask_cached(flat_data, flat_cfg, tile_size=1024, *, flat_path=None, hdu_index=None):
     """``compute_flat_bad_mask``, reused across exposures that share a flat.
 
-    One flat HDU's mask costs ~20 s on a 9.8 Mpix CCD, yet a survey that
+    One flat HDU's mask costs about 0.5 s on a 9.8 Mpix CCD, yet a survey that
     processes N exposures through one flat computes each HDU's mask N times.
     Caching it on disk (next to the flat, or in ``flat_masking.bad_mask_cache_dir``)
     turns that into one computation per flat HDU. Any cache miss, disabled
@@ -284,12 +286,18 @@ def compute_flat_bad_mask_cached(flat_data, flat_cfg, tile_size=1024, *, flat_pa
         directory = os.path.dirname(cache_file)
         if directory:
             os.makedirs(directory, exist_ok=True)
-        tmp_path = f"{cache_file}.tmp{os.getpid()}"
-        with open(tmp_path, "wb") as handle:
-            np.save(handle, bad_mask)
-        os.replace(tmp_path, cache_file)  # atomic: concurrent readers see one or the other
+        # Process ids repeat between machines and containers that share the directory.
+        tmp_path = f"{cache_file}.tmp{uuid.uuid4().hex}"
+        try:
+            with open(tmp_path, "wb") as handle:
+                np.save(handle, bad_mask)
+            os.replace(tmp_path, cache_file)  # atomic: concurrent readers see one or the other
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_path)
+            raise
     except OSError as exc:
-        # Results are still correct, but the ~20 s/HDU median filter will be
+        # Results are still correct, but the median filter of the flat will be
         # recomputed on every run from here on. The usual cause is a read-only
         # mount (VOSpace), where the cache cannot live next to the flat, so
         # say so instead of failing silently.

@@ -174,6 +174,9 @@ def process_image(
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, dict]:
     """Processes a single Science image to generate all mask and map products.
 
+    Pixels masked in a NumPy masked array of the science or the flat become ``BAD``,
+    like those of ``badpix_mask``.
+
     Raises ``ValueError`` for inconsistent inputs, ``RuntimeError`` when no
     background estimator succeeds, and ``StageFailure`` from failed stages.
     """
@@ -181,13 +184,15 @@ def process_image(
     hdu_start_time = _time.time()
     variance_cfg = config["variance"]
     streak_cfg = config["streak_masking"]
+    masked_inputs = [np.ma.getmaskarray(data) for data in (sci_data_full, flat_data_full) if np.ma.is_masked(data)]
     sci_data_full = np.asarray(sci_data_full)
     if sci_data_full.ndim != 2 or sci_data_full.size == 0:
         raise ValueError("science data must be a nonempty 2-D image")
     if min(sci_data_full.shape) < 8:
         raise ValueError(f"science data of {sci_data_full.shape} pixels is too small; each side needs at least 8")
     saturation_data = sci_data_full
-    sci_data_full = np.ascontiguousarray(sci_data_full, dtype=np.float32)
+    # The C code behind SEP and astroscrappy takes writable arrays only.
+    sci_data_full = np.require(sci_data_full, dtype=np.float32, requirements=["C", "A", "W"])
     sci_shape = sci_data_full.shape
     detector_prior_array = None
     if detector_prior is not None:
@@ -200,7 +205,7 @@ def process_image(
         using_unit_flat = False
         if flat_data_full.shape != sci_shape:
             raise ValueError("flat shape must match science data")
-        flat_data_full = np.ascontiguousarray(flat_data_full, dtype=np.float32)
+        flat_data_full = np.require(flat_data_full, dtype=np.float32, requirements=["C", "A", "W"])
     else:
         print("  INFO: No flat field provided, assuming flat = 1.0.")
         flat_data_full = np.ones_like(sci_data_full, dtype=np.float32)
@@ -213,6 +218,8 @@ def process_image(
         badpix_mask = np.asarray(badpix_mask, dtype=bool)
         if badpix_mask.shape != sci_shape:
             raise ValueError("badpix mask shape must match science data")
+    for masked in masked_inputs:
+        badpix_mask = masked if badpix_mask is None else badpix_mask | masked
 
     # --- 0. Initial Setup ---
     final_mask_int = np.zeros(sci_shape, dtype=MASK_DTYPE)

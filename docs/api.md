@@ -75,6 +75,8 @@ Three optional boolean arrays of the shape of the image take ready-made masks:
 | `badpix_mask` | `BAD`, added to the search in the flat. The CLI's `--badpix_mask` file has the opposite sense (`0` = bad) |
 | `detector_prior` | Withheld from the streak search, as with `--persistence`. Sets no bit |
 
+If the image or the flat is a NumPy masked array, its masked pixels become `BAD` too.
+
 `process_image()` returns `(mask, ivar, weight, confidence, sky, header_info)`,
 where `header_info` includes:
 
@@ -146,7 +148,7 @@ flat convention are selected in `variance` (see [algorithms.md](algorithms.md)).
 Missing provenance is allowed; malformed or truncated provenance warns and
 reports an unknown producer.
 `CONTRACT_VERSION` (`"1.0"`) is the array-schema version; the package version
-is `weightmask.__version__` (`0.4.0`).
+is `weightmask.__version__` (`0.4.1`).
 
 `ArrayHeaderIO` is an optional read/write protocol at
 `weightmask.contract.ArrayHeaderIO`. The optional adapter is exposed at

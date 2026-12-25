@@ -20,6 +20,7 @@ from weightmask.contract import (
     QualityBit,
     WeightMaskProduct,
     _bounded_percentile,
+    _priority_keys,
     build_weight_product,
     quality_bit_names,
     quality_bits_from_names,
@@ -112,6 +113,21 @@ def test_priority_collisions_are_resolved_independently_of_update_order(monkeypa
         samples.append(sampler.sample())
 
     np.testing.assert_array_equal(samples[0], samples[1])
+
+
+def test_priority_sampling_keeps_the_lowest_priorities_of_everything_seen():
+    rng = np.random.default_rng(3)
+    sampler, seen, offsets = BoundedPrioritySampler(max_samples=1000), [], {}
+    for identity, size in (("b", 150_000), ("a", 40_000), ("b", 90_000), ("c", 10)):
+        values = rng.normal(1.0, 1.0, size)
+        values[::50] = np.nan
+        sampler.update(identity, values)
+        good = np.flatnonzero(values > 0)
+        pixels = good.astype(np.uint64) + np.uint64(offsets.get(identity, 0))
+        offsets[identity] = offsets.get(identity, 0) + size
+        seen += zip(_priority_keys(identity, pixels), [identity] * good.size, pixels, values[good])
+
+    np.testing.assert_array_equal(sampler.sample(), [value for *_, value in sorted(seen)[:1000]])
 
 
 def test_priority_sampling_uses_bounded_chunks(monkeypatch):

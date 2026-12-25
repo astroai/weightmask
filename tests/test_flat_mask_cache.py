@@ -107,6 +107,29 @@ class TestFlatBadMaskCache(unittest.TestCase):
         self.assertIn("could not cache the flat bad-pixel mask", log)
         self.assertIn("bad_mask_cache_dir", log)
 
+    def test_a_failed_write_leaves_no_file_behind(self):
+        def half_a_file(handle, _mask):
+            handle.write(b"half")
+            raise OSError(28, "No space left on device")
+
+        flat = _flat()
+        with mock.patch.object(bad.np, "save", half_a_file), contextlib.redirect_stdout(io.StringIO()):
+            mask = bad.compute_flat_bad_mask_cached(flat, self.cfg, 1024, flat_path=self.flat_path, hdu_index=3)
+        np.testing.assert_array_equal(mask, bad.compute_flat_bad_mask(flat, self.cfg, 1024))
+        self.assertEqual(os.listdir(os.path.dirname(self._cache_file())), [])
+
+    def test_two_machines_with_the_same_process_id_do_not_share_a_temporary_file(self):
+        names = []
+        real = bad.np.save
+        with (
+            mock.patch.object(bad.os, "getpid", return_value=1),
+            mock.patch.object(bad.np, "save", side_effect=lambda f, m: (names.append(f.name), real(f, m))),
+        ):
+            for _ in range(2):
+                bad.compute_flat_bad_mask_cached(_flat(), self.cfg, 1024, flat_path=self.flat_path, hdu_index=3)
+                os.unlink(self._cache_file())
+        self.assertEqual(len(set(names)), 2)
+
     def test_disabled_cache_recomputes(self):
         flat = _flat()
         cfg = {**self.cfg, "bad_mask_cache": False}

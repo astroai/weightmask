@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -112,6 +113,23 @@ esac
             calls = Path(self.env["LOG"]).read_text().splitlines()
             self.assertEqual(sum(line.startswith("create ") for line in calls), 2)
             self.assertEqual(sum(line.startswith("info ") for line in calls), 0 if no_wait else 2)
+
+    def test_the_registry_login_stays_out_of_the_job(self):
+        """The client sends it from its own configuration; as an argument it would show in process lists."""
+        self.executable(
+            "canfar",
+            """echo "$*" >> "$LOG"
+case "$1" in
+  config) echo registry-secret;;
+  create) echo "ID: a1";;
+esac
+""",
+        )
+        result = subprocess.run(
+            ["bash", str(SCRIPTS / "submit_all.sh"), "e0", "--no-wait"], env=self.env, capture_output=True, text=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("registry-secret", Path(self.env["LOG"]).read_text())
 
     def test_setup_dry_run_keeps_current_runner_separate_from_science_checkout(self):
         self.executable(
@@ -565,6 +583,12 @@ esac
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
+
+    def test_pod_ship_checks_the_certificate_of_the_server(self):
+        with patch.object(ssl.SSLContext, "load_cert_chain"):
+            context, _opener = self._pod_ship().http_session()
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
 
     def test_pod_ship_carries_env_in_the_payload_not_the_platform_parameter(self):
         """The platform's `env` parameter did not deliver `WM_COMMAND`.

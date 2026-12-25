@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 from astroscrappy import detect_cosmics as orig_detect
-from astroscrappy.astroscrappy import dilate5, sepmedfilt7
+from astroscrappy.astroscrappy import dilate5, laplaceconvolve, sepmedfilt7
 from scipy.ndimage import convolve, maximum_filter
 
 from weightmask.config import configuration_errors, default_config
@@ -16,6 +16,7 @@ from weightmask.cosmics import (
     _filter_components,
     _fwhm_from_stars,
     _get_psf_peakiness,
+    _openmp_of_astroscrappy,
     _sparse_dilsat,
     detect_cosmic_rays,
 )
@@ -406,6 +407,31 @@ class TestCosmics(unittest.TestCase):
             )
             fast2 = _fast_lacosmic_faint(state, existing | fast1, 5.0, 7.5)
             np.testing.assert_array_equal(fast2, ref2)
+
+    def test_the_search_keeps_astroscrappy_to_one_thread_and_gives_the_others_back(self):
+        """Its boxes are too small to share: processes that run side by side took a hundred times longer."""
+        openmp = _openmp_of_astroscrappy()
+        if openmp is None:
+            self.skipTest("astroscrappy was built without OpenMP")
+        get_threads, set_threads = openmp
+        frame, sky, rms = self._noise_frame(seed=3, size=128)
+        frame[40:44, 50] += 4000.0
+        seen = []
+
+        def spy(image):
+            seen.append(get_threads())
+            return laplaceconvolve(image)
+
+        before = get_threads()
+        try:
+            set_threads(3)
+            with patch("weightmask.cosmics.laplaceconvolve", spy):
+                detect_cosmic_rays(frame, np.zeros(frame.shape, bool), 60000.0, 1.6, 5.0, {}, rms, sky)
+            self.assertEqual(get_threads(), 3)
+        finally:
+            set_threads(before)
+        self.assertGreater(len(seen), 1)
+        self.assertEqual(set(seen), {1})
 
     def test_sparse_dilsat_matches_full_sepmedfilt7_at_borders(self):
         rng = np.random.default_rng(29)

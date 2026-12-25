@@ -946,6 +946,23 @@ def _detect_streaks_houghpeaks(data_sub, bkg_rms_map, existing_mask, config, pre
     return streak_mask, accepted, {"peaks": n_peaks_total, "accepted_count": len(accepted)}
 
 
+def _long_contours(img, level, min_span):
+    """``find_contours`` of ``img`` at ``level``, without most of those that are shorter than ``min_span``.
+
+    On a CCD the noise alone makes tens of thousands of contours, and tracing them takes most of the time of
+    this stage. A contour goes around one group of pixels above the level, or around a hole in it, so the
+    groups with a smaller bounding box are taken out first.
+    """
+    labeled = label(img.astype(np.float64) > level, connectivity=2)
+    boxes = ndi.find_objects(labeled)
+    # A contour lies less than one pixel outside its group.
+    sides = np.array([(rows.stop - rows.start, cols.stop - cols.start) for rows, cols in boxes]).reshape(-1, 2) + 1
+    short = np.concatenate(([False], np.hypot(*sides.T) < min_span))
+    if np.count_nonzero(short) == len(boxes):
+        return []
+    return find_contours(np.where(short[labeled], 0.0, img), level, fully_connected="high")
+
+
 def _contour_candidates(data_sub, existing_mask, bkg_rms_map, config):
     """Propose trail candidates from contour morphology (ASTRiDE pattern).
 
@@ -973,7 +990,7 @@ def _contour_candidates(data_sub, existing_mask, bkg_rms_map, config):
         scale = 1.0
     if not np.isfinite(scale) or scale <= 0:
         return []
-    contours = find_contours(img, thresh_sig * scale, fully_connected="high")
+    contours = _long_contours(img, thresh_sig * scale, min_span)
     h, w = data_sub.shape
     out = []
     for contour in contours:
