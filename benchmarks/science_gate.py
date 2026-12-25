@@ -116,9 +116,21 @@ def _run(args):
     streamed rather than buffered. A run killed by the pod's own timeout then
     leaves the progress it had reached, and a live session log shows which stage
     is running instead of an hour of silence.
+
+    ``PYTHONPATH`` makes the stage import this checkout's ``weightmask``, whose
+    commit the evidence names, and not an installed one.
     """
     print("+ " + " ".join(args), flush=True)
-    proc = subprocess.Popen(args, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    path = os.pathsep.join(filter(None, [ROOT, os.environ.get("PYTHONPATH")]))
+    proc = subprocess.Popen(
+        args,
+        cwd=ROOT,
+        env={**os.environ, "PYTHONPATH": path},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
     chunks = []
     for line in proc.stdout:
         chunks.append(line)

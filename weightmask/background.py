@@ -20,6 +20,7 @@ __all__ = [
 def _estimate_global_sep(sci_data, mask):
     """Estimate a single global background using a single SEP box."""
     try:
+        sci_data, mask = (np.require(data, requirements=["C", "A", "W"]) for data in (sci_data, mask))
         bkg = sep.Background(sci_data, mask=mask, bw=sci_data.shape[1], bh=sci_data.shape[0])
         if np.isclose(bkg.globalback, 0.0) and np.any(~mask):
             return None, None
@@ -78,8 +79,9 @@ def _estimate_sep_tiered(sci_data, mask, box_size, filter_size, max_box_size, ed
 
     Returns ``(bkg_map, bkg_rms_map, box_used)``; ``box_used`` is None on failure.
     """
-    sci_contig = np.require(sci_data, dtype=np.float32, requirements=["C", "A"])
-    mask_contig = np.require(mask, dtype=np.bool_, requirements=["C", "A"]) if mask is not None else None
+    # SEP refuses read-only arrays (memory maps, arrays of other libraries): "W" copies those.
+    sci_contig = np.require(sci_data, dtype=np.float32, requirements=["C", "A", "W"])
+    mask_contig = np.require(mask, dtype=np.bool_, requirements=["C", "A", "W"]) if mask is not None else None
     current_box = box_size
     attempt = 0
     while current_box <= max_box_size:
@@ -366,7 +368,9 @@ def _repair_negative_dips(bkg_map, sci_data, bkg_rms_map, mask, sigma, max_frac,
         return bkg_map
     frac = n_cand / bkg_map.size
     if not np.isfinite(frac) or frac > max_frac:
-        print(f"    WARNING: negative sky over {frac:.1%} of image exceeds repair cap; leaving map as-is.")
+        # Around a sky that was subtracted before, half of the map is below 0 and nothing is wrong.
+        if np.nanmedian(bkg_map) > np.nanmedian(bkg_rms_map):
+            print(f"    WARNING: negative sky over {frac:.1%} of image exceeds repair cap; leaving map as-is.")
         return bkg_map
     rms = np.asarray(bkg_rms_map, dtype=np.float64)
     finite_rms = np.isfinite(rms) & (rms > 0)

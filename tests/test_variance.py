@@ -424,6 +424,17 @@ class TestVariance(unittest.TestCase):
         self.assertIsNone(emp_gain)
         self.assertIsNone(emp_rn_e)
 
+    def test_the_rescaling_of_a_large_image_does_not_depend_on_the_draw(self):
+        rng = np.random.default_rng(0)
+        scales = []
+        for _ in range(6):
+            noise = rng.normal(0.0, 3.0, (1500, 1500)).astype(np.float32)
+            inv_variance = np.ones_like(noise)
+            scaled = _rescale_variance_robust(inv_variance, noise, 0.0, np.zeros(noise.shape, bool), 1e-9)
+            scales.append(9.0 * float(scaled[0, 0]))
+        np.testing.assert_allclose(scales, 1.0, atol=0.01)
+        self.assertLess(np.std(scales), 0.004)
+
     def test_rescale_variance_robust_none_inputs(self):
         """Test _rescale_variance_robust with None inputs."""
 

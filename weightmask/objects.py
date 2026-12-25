@@ -177,9 +177,9 @@ def detect_objects(data_sub, bkg_rms_map, existing_mask, config):
 
 def _detect_objects(data_sub, bkg_rms_map, existing_mask, cfg):
     shape = data_sub.shape
-    d_sub = np.require(data_sub, dtype=np.float32, requirements=["C", "A"])
-    b_rms = np.require(bkg_rms_map, dtype=np.float32, requirements=["C", "A"])
-    m_in = None if existing_mask is None else np.require(existing_mask, dtype=np.bool_, requirements=["C", "A"])
+    d_sub = np.require(data_sub, dtype=np.float32, requirements=["C", "A", "W"])
+    b_rms = np.require(bkg_rms_map, dtype=np.float32, requirements=["C", "A", "W"])
+    m_in = None if existing_mask is None else np.require(existing_mask, dtype=np.bool_, requirements=["C", "A", "W"])
     handoff_enabled = cfg["handoff_elongated_to_streak"]
     max_elongation = float(cfg["max_elongation"])
 

@@ -70,7 +70,7 @@ def _run_fake_product_set(source, paths, *, config=None):
             )
 
 
-@pytest.mark.parametrize("text", ["- a\n- b\n", "output_params: null\n", "output_params: []\n"])
+@pytest.mark.parametrize("text", ["- a\n- b\n", "output_params: 3\n", "output_params: []\n"])
 def test_invalid_config_shapes_return_failure(tmp_path, text):
     config = tmp_path / "config.yml"
     config.write_text(text)

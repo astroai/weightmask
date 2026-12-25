@@ -75,6 +75,8 @@ Three optional boolean arrays of the shape of the image take ready-made masks:
 | `badpix_mask` | `BAD`, added to the search in the flat. The CLI's `--badpix_mask` file has the opposite sense (`0` = bad) |
 | `detector_prior` | Withheld from the streak search, as with `--persistence`. Sets no bit |
 
+If the image or the flat is a NumPy masked array, its masked pixels become `BAD` too.
+
 `process_image()` returns `(mask, ivar, weight, confidence, sky, header_info)`,
 where `header_info` includes:
 

@@ -304,11 +304,14 @@ def load_configuration(config_path: Optional[str]) -> Optional[dict]:
     if config_path is not None:
         try:
             with open(config_path, "r") as f:
+                # A file with nothing but comments parses to None: the defaults.
                 overrides = yaml.safe_load(f)
+                overrides = {} if overrides is None else overrides
         except OSError as e:
             print(f"ERROR: Failed to read config file '{config_path}': {e}")
             return None
-        except yaml.YAMLError as e:
+        except (yaml.YAMLError, UnicodeDecodeError) as e:
+            e = "it is not a text file" if isinstance(e, UnicodeDecodeError) else e
             print(f"ERROR: Failed to parse config file '{config_path}': {e}")
             return None
         if not isinstance(overrides, dict):
@@ -329,6 +332,9 @@ def _validate_output_paths(paths, inputs):
         directory = os.path.dirname(os.path.abspath(path))
         if not os.path.isdir(directory):
             print(f"ERROR: Output directory not found: {directory}")
+            return False
+        if any(bracket in path for bracket in "[("):
+            print(f"ERROR: Output path '{path}' has a bracket, which CFITSIO reads as part of its own syntax.")
             return False
         for previous in checked:
             if paths_alias(path, previous):

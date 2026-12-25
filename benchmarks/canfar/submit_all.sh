@@ -94,17 +94,6 @@ do_setup() {
     echo "setup done"
 }
 
-registry_env_args() {
-    # Harbor pull credentials for astroai images: `canfar config set
-    # registry.username/secret` once, then every headless create carries them
-    # (canfar-lab convention). Skipped silently when unconfigured.
-    local cfgkey val
-    for cfgkey in username secret url; do
-        val="$(canfar config get "registry.$cfgkey" 2>/dev/null || true)"
-        case "$val" in ""|"null") ;; *) printf 'CANFAR_REGISTRY__%s=%s\n' "$(echo "$cfgkey" | tr '[:lower:]' '[:upper:]')" "$val";; esac
-    done
-}
-
 submit_job() { # exp_id job_tag -> echoes session id
     local exp="$1" tag="$2" name out
     if ! python3 "$HERE/manifest.py" "$MANIFEST" "$exp"; then
@@ -124,7 +113,8 @@ g = next(x for x in m['groups'] if x['exp_id'] == '$exp')
 for k, v in g.get('env', {}).items(): print(k + '=' + str(v))
 for k, v in next(j for j in g['jobs'] if j['tag'] == '$tag').get('env', {}).items(): print(k + '=' + str(v))
 ")
-    while IFS= read -r kv; do env_args+=(--env "$kv"); done < <(registry_env_args)
+    # The login of a private image registry stays out of these arguments, where the process list and the
+    # session's description would show it. The client sends it by itself, from its own configuration.
     echo "== submit $name (keep=$keep) ==" >&2
     out="$(canfar create headless "$IMAGE" --name "$name" --cpu "$CPU" --memory "$MEM" \
         "${env_args[@]}" -- /bin/bash "$BOOTSTRAP/benchmarks/canfar/run_one.sh" "$exp" "$tag")"
