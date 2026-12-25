@@ -2,10 +2,23 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import numpy as np
-from scipy.ndimage import maximum_filter
+from astroscrappy import detect_cosmics as orig_detect
+from astroscrappy.astroscrappy import dilate5, sepmedfilt7
+from scipy.ndimage import convolve, maximum_filter
 
 from weightmask.config import configuration_errors, default_config
-from weightmask.cosmics import _bright_peaks, _fwhm_from_stars, _get_psf_peakiness, detect_cosmic_rays
+from weightmask.cosmics import (
+    _apply_psf_protection,
+    _bright_peaks,
+    _fast_lacosmic_faint,
+    _fast_lacosmic_primary,
+    _fast_sepmedfilt7,
+    _filter_components,
+    _fwhm_from_stars,
+    _get_psf_peakiness,
+    _sparse_dilsat,
+    detect_cosmic_rays,
+)
 from weightmask.errors import StageFailure
 
 
@@ -332,6 +345,173 @@ class TestCosmics(unittest.TestCase):
 
         self.assertEqual(raised.exception.stage, "cosmic_ray.faint")
         self.assertIsInstance(raised.exception.__cause__, OSError)
+
+    def test_fast_sepmedfilt7_matches_astroscrappy_bit_for_bit(self):
+        rng = np.random.default_rng(17)
+        arr = rng.normal(1000.0, 25.0, (140, 110)).astype(np.float32)
+        arr[20, 20] = 50000.0
+        arr[0, :] = -10.0
+        arr[-1, :] = 12345.0
+        np.testing.assert_array_equal(_fast_sepmedfilt7(arr, strip=32), sepmedfilt7(arr))
+
+    def test_fast_lacosmic_matches_astroscrappy_bit_for_bit_with_and_without_invar(self):
+        frame, sky, rms = self._noise_frame(seed=11, size=192)
+        # Inject compact cosmic rays, a grazing track, a bright star, and saturated cores (interior + border)
+        frame[40, 50] += 4000.0
+        frame[40, 51] += 1800.0
+        frame[90:96, 120] += 900.0
+        yy, xx = np.mgrid[:192, :192]
+        frame += 25000.0 * np.exp(-0.5 * ((yy - 140) ** 2 + (xx - 60) ** 2) / 1.5**2).astype(np.float32)
+        frame[25:30, 150:155] = 65000.0
+        frame[0:3, 0:3] = 65000.0
+        existing = np.zeros(frame.shape, dtype=bool)
+        existing[10:15, 10:15] = True
+
+        gain, rn, sat_e = 1.6, 5.0, 60000.0 * 1.6
+        invar = (rms**2 + np.maximum(frame - sky, 0.0) / gain).astype(np.float32)
+
+        for var in (None, invar):
+            ref1, _ = orig_detect(
+                frame,
+                inmask=existing,
+                invar=var,
+                satlevel=sat_e,
+                gain=gain,
+                readnoise=rn,
+                sigclip=8.5,
+                objlim=5.0,
+                niter=2,
+                sepmed=True,
+                cleantype="meanmask",
+                fsmode="median",
+                verbose=False,
+            )
+            fast1, state = _fast_lacosmic_primary(frame, existing, sat_e, gain, rn, 8.5, 5.0, niter=2, invar=var)
+            np.testing.assert_array_equal(fast1, ref1)
+
+            ref2, _ = orig_detect(
+                frame,
+                inmask=existing | ref1,
+                invar=var,
+                satlevel=sat_e,
+                gain=gain,
+                readnoise=rn,
+                sigclip=5.0,
+                objlim=7.5,
+                niter=1,
+                sepmed=True,
+                cleantype="meanmask",
+                fsmode="median",
+                verbose=False,
+            )
+            fast2 = _fast_lacosmic_faint(state, existing | fast1, 5.0, 7.5)
+            np.testing.assert_array_equal(fast2, ref2)
+
+    def test_sparse_dilsat_matches_full_sepmedfilt7_at_borders(self):
+        rng = np.random.default_rng(29)
+        arr = rng.normal(1000.0, 20.0, (64, 64)).astype(np.float32)
+        arr[0:2, 0:2] = 70000.0
+        arr[3, 4] = 70000.0
+        arr[62:64, 61:64] = 70000.0
+        arr[30:35, 30:35] = 70000.0
+        sat_f = np.float32(60000.0)
+
+        ref_sat = (arr >= sat_f) & (sepmedfilt7(arr) > sat_f / np.float32(10.0))
+        ref = dilate5(ref_sat.astype(np.uint8), 2).astype(np.bool_)
+        np.testing.assert_array_equal(_sparse_dilsat(arr, sat_f), ref)
+
+    def test_filter_components_overlapping_coarse_boxes_never_clip_neighbors(self):
+        ny, nx = 128, 128
+        sky = np.full((ny, nx), 100.0, dtype=np.float32)
+        rms = np.full((ny, nx), 10.0, dtype=np.float32)
+        sci = sky.copy()
+        crmask = np.zeros((ny, nx), dtype=bool)
+        crmask[10:22, 10:12] = True
+        crmask[20:22, 10:42] = True
+        crmask[4:7, 36] = True
+        sci[crmask] = 1000.0
+
+        got = _filter_components(crmask, sci, rms, sky, max_area=12, min_contrast=4.0)
+        expected = np.zeros_like(crmask)
+        expected[4:7, 36] = True
+        np.testing.assert_array_equal(got, expected)
+
+    def test_detect_cosmic_rays_nonfinite_without_sky_falls_back_cleanly(self):
+        frame, _, _ = self._noise_frame(seed=23, size=64)
+        frame[15, 20] = np.nan
+        frame[30, 30] += 4000.0
+        existing = np.zeros(frame.shape, dtype=bool)
+        cfg = {"niter": 2, "psf_aware": False, "faint_cr": {"enable": True, "niter": 1}}
+
+        got = detect_cosmic_rays(frame, existing, 65000.0, 1.5, 5.0, cfg)
+        with patch("weightmask.cosmics._ORIG_DETECT_COSMICS", object()):
+            ref = detect_cosmic_rays(frame, existing, 65000.0, 1.5, 5.0, cfg)
+        np.testing.assert_array_equal(got, ref)
+
+    def test_fast_path_matches_stock_on_sharp_stars_and_subtracted_sky(self):
+        frame, sky, rms, _light = self._sharp_stars(fwhm=1.7, size=256, number=200)
+        frame[50, 50] += 3000.0
+        frame[80:86, 120] += 900.0
+        existing = np.zeros(frame.shape, dtype=bool)
+        for offset in (0.0, -1000.0):
+            got = detect_cosmic_rays(
+                frame + offset, existing, 60000.0, 1.6, 5.0, {}, bkg_rms_map=rms, sky_map=sky + offset
+            )
+            with patch("weightmask.cosmics._ORIG_DETECT_COSMICS", object()):
+                ref = detect_cosmic_rays(
+                    frame + offset, existing, 60000.0, 1.6, 5.0, {}, bkg_rms_map=rms, sky_map=sky + offset
+                )
+            np.testing.assert_array_equal(got, ref)
+
+    def test_psf_protection_matches_convolve_float64_rounding(self):
+        rng = np.random.default_rng(71)
+        sky = np.full((64, 64), 100.0, dtype=np.float32)
+        rms = np.full((64, 64), 5.0, dtype=np.float32)
+        sci = sky + rng.uniform(50.0, 500.0, (64, 64)).astype(np.float32)
+        crmask = np.ones((64, 64), dtype=bool)
+
+        sci_sub = np.maximum(sci - sky, 0.0)
+        ref_sum = convolve(sci_sub, np.ones((3, 3), dtype=np.float32), mode="constant", cval=0.0)
+        ref_peak = sci_sub / ref_sum
+        for fwhm in (1.8, 3.0):
+            thresh = _get_psf_peakiness(fwhm) * 1.1
+            snr = sci_sub / rms
+            if fwhm < 2.355:
+                noise = 2.0 * np.sqrt((1 - thresh) ** 2 + 8 * thresh**2)
+                thresh = thresh * (1.0 + noise / np.maximum(snr, 5.0))
+            expected = crmask & ~((ref_peak < thresh) & (snr > 5.0))
+            got = _apply_psf_protection(crmask, sci, fwhm, 1.6, 5.0, rms, sky_map=sky)
+            np.testing.assert_array_equal(got, expected)
+
+        # Without a sky map on a float64 frame, keep float64 precision.
+        sci64 = sci.astype(np.float64)
+        sky_est = np.median(sci64[::10, ::10])
+        sci_sub64 = np.maximum(sci64 - sky_est, 0.0)
+        ref_sum64 = convolve(sci_sub64, np.ones((3, 3), dtype=np.float32), mode="constant", cval=0.0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ref_peak64 = sci_sub64 / ref_sum64
+        thresh = _get_psf_peakiness(3.0) * 1.1
+        expected64 = crmask & ~((ref_peak64 < thresh) & ((sci_sub64 / rms) > 5.0))
+        got64 = _apply_psf_protection(crmask, sci64, 3.0, 1.6, 5.0, rms, sky_map=None)
+        np.testing.assert_array_equal(got64, expected64)
+
+    def test_filter_components_float32_threshold_and_inf_snr(self):
+        sky = np.zeros((16, 16), dtype=np.float32)
+        rms = np.ones((16, 16), dtype=np.float32)
+        sci = np.zeros((16, 16), dtype=np.float32)
+        crmask = np.zeros((16, 16), dtype=bool)
+        # float32(4.1) rounds slightly below float64(4.1); float32 comparison keeps it while float64 drops it.
+        crmask[4, 4] = True
+        sci[4, 4] = np.float32(4.1)
+        # Component containing +inf SNR is rejected as non-finite.
+        crmask[10, 10:12] = True
+        sci[10, 10] = np.float32(10.0)
+        sci[10, 11] = np.float32(np.inf)
+
+        got = _filter_components(crmask, sci, rms, sky, max_area=12, min_contrast=4.1)
+        expected = np.zeros_like(crmask)
+        expected[4, 4] = True
+        np.testing.assert_array_equal(got, expected)
 
 
 if __name__ == "__main__":
