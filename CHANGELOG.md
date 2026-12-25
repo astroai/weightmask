@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Performance
+
+- The cosmic-ray stage runs 5.9 to 6.9x faster on a single thread (whole MegaCam
+  exposure 2.1 to 2.4x faster, saving ~525 CPU-s per 40-CCD exposure) with
+  bit-identical masks and weights. It computes the full-frame Laplacian and
+  noise map once, reuses them for the faint pass, runs the fine-structure
+  medians and iteration-2 clean/redetect only in padded boxes around
+  above-threshold candidates, uses a cache-tiled SIMD 7-point separable median,
+  and evaluates the post-detection gates sparsely on candidate pixels.
+
 ## 0.4.0 - 2026-12-24
 
 Faster, with better cosmic-ray and streak masks. Defaults changed, so masks,
