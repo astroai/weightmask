@@ -73,8 +73,8 @@ def _get_psf_peakiness(fwhm):
     return (kernel / kernel.sum())[1, 1]
 
 
-# The bright peaks that show how sharp the stars are: their least SNR, how many stars there must be among
-# them, and the least share of stars. More cosmic rays than stars would spoil the measurement.
+# The bright peaks that show how sharp the stars are: their least SNR, how many must have light on all sides, and
+# their least share where stars are undersampled. More cosmic rays than such stars would spoil the measurement.
 _BRIGHT_PEAK_SIGMA, _MIN_STARS, _MIN_STAR_SHARE = 100.0, 20, 0.5
 # Below this FWHM in pixels (sigma 1) a star can be as sharp as a cosmic ray, and noise tips the balance.
 _UNDERSAMPLED_FWHM = 2.355
@@ -114,15 +114,23 @@ def _bright_peaks(sci_data, sky_map, bkg_rms_map, existing_mask):
 
 
 def _fwhm_from_stars(_where, snr, stamps, lit):
-    """FWHM in pixels of a Gaussian as peaked as the sharpest tenth of the image's stars, or None if they are few."""
+    """FWHM in pixels of a Gaussian as peaked as the image's sharp stars, or None if it cannot be told.
+
+    A cosmic ray on a galaxy has light on all sides too, and is sharper than any star. Resolved stars are all about as
+    sharp, so their sharpest quarter tells the width, and such cosmic rays do not fill it. The sharpness of an
+    undersampled star depends on where in its pixel it lies, so there the sharpest tenth tells.
+    """
     bright = snr > _BRIGHT_PEAK_SIGMA
     stars = stamps[bright & lit]
-    if len(stars) < max(_MIN_STARS, _MIN_STAR_SHARE * np.count_nonzero(bright)):
+    if len(stars) < _MIN_STARS:
         return None
-    peakiness = np.percentile(stars[:, 2, 2] / stars[:, 1:4, 1:4].sum(axis=(1, 2)), 90)
+    peakiness = np.percentile(stars[:, 2, 2] / stars[:, 1:4, 1:4].sum(axis=(1, 2)), (75, 90))
     # The inverse of _get_psf_peakiness.
     neighbour = np.clip((peakiness**-0.5 - 1) / 2, 1e-9, 0.999)
-    return 2.355 * float(np.sqrt(-0.5 / np.log(neighbour)))
+    quarter, tenth = 2.355 * np.sqrt(-0.5 / np.log(neighbour))
+    if quarter >= _UNDERSAMPLED_FWHM:
+        return float(quarter)
+    return float(tenth) if len(stars) >= _MIN_STAR_SHARE * np.count_nonzero(bright) else None
 
 
 def _star_like(where, _snr, stamps, lit):
