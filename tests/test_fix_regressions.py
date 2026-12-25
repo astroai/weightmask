@@ -569,6 +569,16 @@ class TestNonIlluminatedNoData(unittest.TestCase):
         self.assertTrue(bool(m[4643, 1000]))
         self.assertEqual(int(m.sum()), 4644 * 2112 - 4612 * 2048)
 
+    def test_a_datasec_that_does_not_fit_the_image_describes_another_array(self):
+        # What a trimmed MegaCam image keeps from its raw header.
+        for section in ("[33:2080,1:4612]", "[0033:2048,1:4613]", "[-3:100,1:4612]"):
+            with self.subTest(section=section):
+                self.assertFalse(detect_non_illuminated((4612, 2048), {"DATASEC": section}).any())
+        # A mosaic of two or more CCDs with the header of the first.
+        for shape in ((4644, 4224), (9288, 8448)):
+            with self.subTest(shape=shape):
+                self.assertFalse(detect_non_illuminated(shape, {"DATASEC": "[33:2080,1:4612]"}).any())
+
     def test_missing_or_malformed_falls_back_to_empty(self):
         for hdr in ({}, {"DATASEC": None}, {"DATASEC": "nonsense"}, {"DATASEC": "[0:0,0:0]"}):
             m = detect_non_illuminated((64, 64), hdr)

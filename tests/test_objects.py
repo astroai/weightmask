@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+import sep
 
 from weightmask.errors import StageFailure
 from weightmask.objects import detect_objects
@@ -56,6 +57,20 @@ class TestObjects(unittest.TestCase):
         self.assertTrue(obj_mask[50, 50])
         # Background should not be masked
         self.assertFalse(obj_mask[10, 10])
+
+    def test_an_object_larger_than_the_buffer_of_sep_is_found(self):
+        limits = sep.get_extract_pixstack(), sep.get_sub_object_limit()
+        sep.set_extract_pixstack(2000)
+        self.addCleanup(sep.set_extract_pixstack, limits[0])
+        self.data_sub[20:80, 20:80] += 50.0
+
+        with self.assertRaisesRegex(Exception, "pixel buffer full"):
+            sep.extract(self.data_sub, 3.0, err=self.bkg_rms_map)
+        found = detect_objects(self.data_sub, self.bkg_rms_map, self.existing_mask, {}).added
+
+        self.assertTrue(np.all(found[20:80, 20:80]))
+        # The larger buffer costs memory in proportion, so it is not kept.
+        self.assertEqual((sep.get_extract_pixstack(), sep.get_sub_object_limit()), (2000, limits[1]))
 
     def test_compact_seed_survives_empty_second_pass(self):
         data = np.zeros((64, 64), dtype=np.float32)

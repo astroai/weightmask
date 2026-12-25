@@ -179,6 +179,20 @@ class TestCosmics(unittest.TestCase):
         self.assertTrue(mask[300, 300])
         np.testing.assert_array_equal(self._detect(frame - 1000.0, sky - 1000.0, rms), mask)
 
+    def test_an_image_in_electrons_per_second_has_no_negative_photon_noise(self):
+        # The sky noise is far below one electron, so a pixel below the sky took the whole variance away.
+        rms = 0.05
+        data = np.random.default_rng(4).normal(0.0, rms, (300, 300)).astype(np.float32)
+        data[150, 150] += 100 * rms
+        empty = np.zeros(data.shape, dtype=bool)
+        maps = {"bkg_rms_map": np.full(data.shape, rms, np.float32), "sky_map": np.zeros(data.shape, np.float32)}
+        for level in (0.05, 0.02):
+            scale = level / rms
+            found = detect_cosmic_rays(
+                data * scale, empty, 1e9, 1.0, 5.0, {}, **{name: plane * scale for name, plane in maps.items()}
+            )
+            self.assertEqual(np.argwhere(found).tolist(), [[150, 150]])
+
     def test_a_long_track_is_kept_unless_it_touches_the_upstream_mask(self):
         frame, sky, rms = self._noise_frame()
         steps = np.arange(40)

@@ -30,6 +30,14 @@ from .replicas import (
 )
 
 
+def _read_image(hdu, index, what):
+    """The pixels of HDU ``index`` of the flat, dark or keep-map."""
+    data = hdu.read()
+    if data is None or np.ndim(data) != 2:
+        raise ValueError(f"HDU {index} of the {what} holds no 2-D image")
+    return np.asarray(data)
+
+
 def process_hdu(
     hdu_sci,
     hdu_flat,
@@ -58,7 +66,7 @@ def process_hdu(
     if hdu_flat is not None:
         # Read the flat unconditionally: process_image uses it as the actual
         # flat field for the variance/weight math, not just for the bad mask.
-        flat_data_full = np.ascontiguousarray(hdu_flat.read().astype(np.float32, copy=False))
+        flat_data_full = np.ascontiguousarray(_read_image(hdu_flat, hdu_index, "flat").astype(np.float32, copy=False))
 
     bad_mask = None
     if flat_data_full is not None:
@@ -73,7 +81,7 @@ def process_hdu(
 
     badpix_mask = None
     if hdu_badpix is not None:
-        ext = np.asarray(hdu_badpix.read())
+        ext = _read_image(hdu_badpix, hdu_index, "keep-map")
         if ext.shape != sci_data_full.shape:
             raise ValueError(f"keep-map shape {ext.shape} != science shape {sci_data_full.shape}")
         if not np.all((ext == 0) | (ext == 1)):
@@ -336,7 +344,7 @@ def _merge_dark_mask(i, hdu_sci, pre, *, dark_path, hdul_dark, dark_cfg):
         if dark_hdu is None:
             return pre
         try:
-            dark_data = np.ascontiguousarray(dark_hdu.read().astype(np.float32, copy=False))
+            dark_data = np.ascontiguousarray(_read_image(dark_hdu, i, "dark frame").astype(np.float32, copy=False))
             dark_hot = detect_dark_hot_pixels(dark_data, dark_cfg)
             sci_shape = tuple(hdu_sci.get_dims())
             if dark_hot.shape != sci_shape:
@@ -406,7 +414,7 @@ def _process_all_hdus_to_paths(
             """(median, shape) of one flat HDU; a file on disk is reopened, as handles are not thread-safe."""
             handle = fitsio.FITS(fl_path_u, "r") if fl_path_u is not None else hdul_flat
             try:
-                flat_data = np.ascontiguousarray(handle[i].read().astype(np.float32, copy=False))
+                flat_data = np.ascontiguousarray(_read_image(handle[i], i, "flat").astype(np.float32, copy=False))
                 return global_median(flat_data), flat_data.shape
             finally:
                 if handle is not hdul_flat:

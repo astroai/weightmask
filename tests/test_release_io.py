@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 import fitsio
 import numpy as np
 import pytest
+from astropy.io import fits
 
 from weightmask.background import sky_to_mesh
 from weightmask.cli import build_persistence_priors, load_configuration, run_pipeline
@@ -648,6 +649,68 @@ def test_persistence_tells_the_amplifiers_of_a_ccd_apart(tmp_path):
     assert np.array_equal(build_persistence_priors(paths[0], [2], paths[1:])[2], priors[2])
 
 
+@pytest.mark.parametrize("compress", [None, "RICE_1"])
+def test_persistence_reads_compressed_exposures(tmp_path, compress):
+    rng = np.random.default_rng(6)
+    paths = [str(tmp_path / f"{index}.fits.fz") for index in range(3)]
+    for path in paths:
+        image = np.rint(rng.normal(500, 5, (96, 128))).astype(np.int16)
+        image[:, 40] += 60
+        # An image without a CCD name and a table have no prior.
+        with fitsio.FITS(path, "rw", clobber=True) as handle:
+            handle.write(None)
+            handle.write(image, header={"CCDNAME": "C1"}, compress=compress)
+            handle.write(image)
+            handle.write(np.zeros(4, dtype=[("x", "f4")]), header={"CCDNAME": "C1"})
+    priors = build_persistence_priors(paths[0], [1, 2, 3], paths[1:])
+    assert list(priors) == [1]
+    assert np.flatnonzero(priors[1].all(axis=0)).tolist() == [40]
+
+
+def test_a_run_warns_when_an_hdu_has_no_persistence_prior(tmp_path, capsys):
+    paths = [str(tmp_path / f"{index}.fits") for index in range(3)]
+    for path in paths:
+        fitsio.write(path, np.random.default_rng(7).normal(500, 5, (64, 64)).astype("f4"), header={"CCDNAME": "C1"})
+    for others, warned in ((paths[1:2], True), (paths[1:], False)):
+        assert run_pipeline([paths[0], "-o", str(tmp_path / "w.fits"), "--persistence", *others]) == 0
+        assert ("no prior for 1 HDU(s)" in capsys.readouterr().out) is warned
+
+
+def test_products_do_not_repeat_the_unit_or_the_blank_value_of_the_image(tmp_path):
+    source = tmp_path / "science.fits"
+    image = np.random.default_rng(8).normal(500, 5, (64, 64)).astype(np.int16)
+    fitsio.write(str(source), image, header={"BUNIT": "ELECTRONS", "BLANK": -32768, "OBJECT": "M31"})
+    out = {name: str(tmp_path / f"{name}.fits") for name in ("weight", "mask", "invvar", "sky")}
+    options = ["--output_mask", out["mask"], "--output_invvar", out["invvar"], "--output_sky", out["sky"]]
+    assert run_pipeline([str(source), "-o", out["weight"], "--individual_masks", *options]) == 0
+    for path in tmp_path.glob("*.fits"):
+        header = fits.getheader(path)
+        if path != source:
+            assert header["OBJECT"] == "M31"
+            assert "BLANK" not in header
+            assert ("BUNIT" in header) is (path.name == "sky.fits"), path.name
+
+
+@pytest.mark.parametrize("option", ["--flat_image", "--badpix_mask"])
+def test_an_auxiliary_hdu_without_an_image_stops_the_run_with_its_name(tmp_path, capsys, option):
+    source, other = str(tmp_path / "science.fits"), str(tmp_path / "other.fits")
+    fitsio.write(source, np.random.default_rng(9).normal(500, 5, (64, 64)).astype(np.float32))
+    fitsio.write(other, None)
+    with fitsio.FITS(other, "rw") as handle:
+        handle.write(np.ones((64, 64), np.uint8))
+    assert run_pipeline([source, "-o", str(tmp_path / "w.fits"), option, other]) == 1
+    output = capsys.readouterr().out
+    assert "holds no 2-D image" in output
+    assert "Traceback" not in output
+
+
+@pytest.mark.parametrize("shape", [(3, 3), (7, 200), (200, 7)])
+def test_an_image_too_small_for_the_sky_mesh_is_refused(shape):
+    # SEP writes past the end of its arrays below 4 pixels.
+    with pytest.raises(ValueError, match="too small"):
+        process_image(np.ones(shape, np.float32), {}, None, {})
+
+
 def test_persistence_construction_releases_each_ccd_after_profiling(tmp_path, monkeypatch):
     source = tmp_path / "science.fits"
     shape = (32, 24)
@@ -683,6 +746,49 @@ def test_compressed_writer_tracks_real_image_position(tmp_path):
         writer.write(0, image, {}, "HDU0")
     with fitsio.FITS(str(output)) as handle:
         assert np.array_equal(handle[writer.positions[0]].read(), image)
+
+
+@pytest.mark.parametrize("map_format", ["weight", "confidence"])
+def test_compression_changes_no_pixel_of_the_products(tmp_path, map_format):
+    rng = np.random.default_rng(4)
+    source = tmp_path / "science.fits.fz"
+    with fitsio.FITS(str(source), "rw", clobber=True) as handle:
+        for number in (1, 2, 3):
+            image = rng.normal(1000.0 * number, 5.0, (128, 160)).astype(np.float32)
+            image[40:60, 70] = 60_000.0
+            image[90:95, 20:30] = np.nan
+            handle.write(image, compress="GZIP_2", qlevel=0, header={"CCDNAME": f"C{number}"})
+    products = {}
+    for compress in (False, True):
+        folder = tmp_path / str(compress)
+        folder.mkdir()
+        config = folder / "run.yml"
+        config.write_text(
+            f"sep_background: {{box_size: 32}}\nconfidence_params: {{normalize_scope: per_exposure}}\n"
+            f"output_params: {{output_map_format: {map_format}, sky_format: mesh, compress: {str(compress).lower()}}}\n"
+        )
+        arguments = [str(source), "--config", str(config), "-o", str(folder / "map.fits")]
+        for name in ("mask", "invvar", "sky"):
+            arguments += [f"--output_{name}", str(folder / f"{name}.fits")]
+        assert run_pipeline(arguments) == 0
+        assert sorted(path.name for path in folder.iterdir()) == [
+            "invvar.fits",
+            "map.fits",
+            "mask.fits",
+            "run.yml",
+            "sky.fits",
+        ]
+        for name in ("map", "mask", "invvar", "sky"):
+            with fitsio.FITS(str(folder / f"{name}.fits")) as handle:
+                images = [item for item in handle if item.get_info()["ndims"] == 2]
+                assert len(images) == 3 and all(item.is_compressed() == compress for item in images)
+                products[name, compress] = [item.read() for item in images]
+            with fits.open(folder / f"{name}.fits") as handle:
+                seen = [item.data for item in handle if item.data is not None]
+            assert all(np.array_equal(a, b) for a, b in zip(seen, products[name, compress], strict=True))
+    for name in ("map", "mask", "invvar", "sky"):
+        assert all(np.array_equal(a, b) for a, b in zip(products[name, False], products[name, True], strict=True)), name
+    assert products["map", True][0][92, 25] == 0.0
 
 
 @pytest.mark.parametrize("output_format", ["weight", "confidence"])
@@ -1012,7 +1118,7 @@ def test_exposure_confidence_matches_exact_pooled_percentile(tmp_path, populatio
     with fitsio.FITS(str(output)) as handle:
         for index, weight in enumerate(weights, 1):
             expected = np.clip(weight / normalization, 0, 1) * (100 if scale else 1)
-            assert np.allclose(handle[index].read(), expected, atol=0.01 if compress else 1e-6)
+            assert np.allclose(handle[index].read(), expected, atol=1e-6)
 
 
 def test_exposure_confidence_reads_each_hdu_once_for_sampling_and_once_for_writing(monkeypatch):
@@ -1050,6 +1156,7 @@ def test_exposure_confidence_reads_each_hdu_once_for_sampling_and_once_for_writi
         "Writer",
         (),
         {
+            "compress": False,
             "positions": {9: 1, 4: 2},
             "identities": {9: "MAP_CCD-A", 4: "MAP_CCD-B"},
             "dtype": np.dtype(np.float32),
@@ -1148,6 +1255,7 @@ def test_exposure_confidence_is_invariant_to_reordered_hdus_above_cap():
             "Writer",
             (),
             {
+                "compress": False,
                 "positions": {hdu_index: position for hdu_index, position in enumerate(hdus, 1)},
                 "identities": {hdu_index: identity for hdu_index, identity in enumerate(order, 1)},
                 "dtype": np.dtype(np.float32),
@@ -1185,6 +1293,7 @@ def test_exposure_confidence_rejects_duplicate_hdu_identities_before_sampling(mo
         "Writer",
         (),
         {
+            "compress": False,
             "positions": {1: 1, 2: 2},
             "identities": {1: "MAP_DUPLICATE", 2: "MAP_DUPLICATE"},
             "dtype": np.dtype(np.float32),

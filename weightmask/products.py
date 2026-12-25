@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 import uuid
 
@@ -97,58 +98,44 @@ def _assign_map_if_valid(output_data, i, key, data, header, hdu_name):
         }
 
 
-# FITS reserved keywords from the tiled-image compression (fpack) convention.
-# They describe the *on-disk* encoding of the input image, not the science
-# pixels; copying them onto an uncompressed output makes readers apply the
-# compression scaling a second time and corrupts every output value.
-_COMPRESSION_HEADER_KEYS = (
-    "BZERO",
-    "BSCALE",
-    "BITPIX",
-    "ZQUANTIZ",
-    "ZBLANK",
-    "ZSIMPLE",
-    "ZCMPTYPE",
-    "ZNAXIS",
-    "ZBITPIX",
-    "ZDITHER0",
+# FITS reserved keywords for the layout and the encoding of the input's data, with those of the
+# tiled-image compression (fpack) convention. Copied onto an output they make readers apply the
+# scaling of the input a second time, or look for an image of the input's size.
+_LAYOUT_CARD = re.compile(
+    r"(XTENSION|BITPIX|NAXIS\d*|PCOUNT|GCOUNT|BZERO|BSCALE|BLANK|TFIELDS|THEAP"
+    r"|(TTYPE|TFORM|TUNIT|TDIM|TNULL|TSCAL|TZERO|TDISP)\d+"
+    r"|ZIMAGE|ZTENSION|ZSIMPLE|ZBITPIX|ZNAXIS\d*|ZPCOUNT|ZGCOUNT|ZCMPTYPE|ZQUANTIZ|ZDITHER0|ZBLANK"
+    r"|(ZTILE|ZNAME|ZVAL)\d+)"
 )
 
 
 def strip_compression_keywords(header):
-    """Remove fpack/quantization keywords from an output header.
+    """Remove the cards for the layout and encoding of the input's data from an output header.
 
-    The input HDU header is reused for the output products, but the outputs are
-    written as ordinary (uncompressed) FITS. The input's ``BZERO``/``BSCALE``/
-    ``BITPIX`` (and the ``Z*`` tile-compression cards) must not be copied,
-    otherwise fitsio applies the compression scaling to the already-scaled
-    output values -- e.g. a [0,1] weight map came back offset by ``BZERO=32668``
-    when the input was fpacked.
+    The input HDU header is reused for the output products, whose data have another type, and
+    another size if they are a sky mesh. fitsio writes the cards of the products itself. A [0,1]
+    weight map came back offset by ``BZERO=32668`` when the input was fpacked. ``BLANK`` names the
+    stored integer that means "undefined" in the input; in a uint16 mask, -32768 is a good pixel.
 
     Cards without a keyword go too: Hubble headers use them as section titles,
     and fitsio reads their name as None.
     """
     if header is None:
         return header
-    out = dict(header)
-    for key in list(out.keys()):
-        if (
-            not key
-            or key in _COMPRESSION_HEADER_KEYS
-            or key.startswith("ZTILE")
-            or key.startswith("ZNAME")
-            or key.startswith("ZVAL")
-        ):
-            out.pop(key, None)
-    return out
+    return {key: value for key, value in dict(header).items() if key and not _LAYOUT_CARD.fullmatch(key)}
 
 
 def header_with_contract_metadata(header, artifact_type: str, *, mask: bool = False, semantics: str | None = None):
-    """Copy a FITS-style header and add portable Wave 5 contract metadata."""
+    """Copy a FITS-style header and add portable Wave 5 contract metadata.
+
+    ``BUNIT`` is the unit of the image: the sky has the same, a mask or a weight does not.
+    """
     try:
         output_header = dict(header or {})
     except (TypeError, ValueError):
         output_header = {}
+    if semantics != "background_adu":
+        output_header.pop("BUNIT", None)
     metadata = ArtifactMetadata(
         artifact_type,
         ProducerMetadata(version=__version__),
@@ -264,6 +251,7 @@ def rescale_confidence_to_global(paths, writers, config):
     percentile = config["confidence_params"]["normalize_percentile"]
     upper = 100.0 if config["confidence_params"]["scale_to_100"] else 1.0
     entries = list(writer.positions.items())
+    new_path = f"{map_path}.normalized"
     writer_identities = getattr(writer, "identities", {})
     identities = [str(writer_identities.get(hdu_index, f"HDU{hdu_index}")) for hdu_index, _pos in entries]
     if len(set(identities)) != len(identities):
@@ -281,13 +269,28 @@ def rescale_confidence_to_global(paths, writers, config):
             if not np.isfinite(normalization) or normalization <= 0:
                 print(f"  ERROR: global confidence normalization is invalid ({normalization}).")
                 return False
-            for _hdu_index, pos in entries:
-                data = f[pos].read()
-                confidence = np.clip(data / normalization, 0.0, 1.0) * upper
-                f[pos].write(confidence.astype(writer.dtype or np.float32, copy=False))
+            # A compressed plane that grows moves every plane behind it, 10 s or more for each CCD of a large
+            # exposure, so a compressed file is written anew.
+            rewritten = None
+            if writer.compress:
+                rewritten = _StreamingMapWriter(new_path, None, writer.primary_header, True, writer.dtype)
+            for hdu_index, pos in entries:
+                confidence = np.clip(f[pos].read() / normalization, 0.0, 1.0) * upper
+                confidence = confidence.astype(writer.dtype or np.float32, copy=False)
+                if rewritten is None:
+                    f[pos].write(confidence)
+                else:
+                    header = strip_compression_keywords(f[pos].read_header())
+                    rewritten.write(hdu_index, confidence, header, header["EXTNAME"])
+        if rewritten is not None:
+            os.replace(new_path, map_path)
+            writer.positions = rewritten.positions
     except OSError as e:
         print(f"  ERROR: confidence global normalization failed: {e}")
         return False
+    finally:
+        if os.path.exists(new_path):
+            os.unlink(new_path)
     print(f"  Confidence normalized to exposure-global p{percentile:g} {normalization:.3g}.")
     return True
 
@@ -370,6 +373,8 @@ class ProductPublication:
                     if str(header.get("WMVERS", "")) != CONTRACT_VERSION or not header.get("WMART"):
                         raise ValueError("output product contract metadata is missing or inconsistent")
                     shape = tuple(item.get_dims())
+                    if str(header["WMART"]).strip() == "sky_mesh":
+                        shape = (header["SKYH"], header["SKYW"])  # of the sky that it stands for
                     name = str(header.get("EXTNAME", "")).strip()
                     if not name:
                         raise ValueError("output product EXTNAME is missing")
@@ -492,8 +497,12 @@ class _StreamingMapWriter:
         if self.generation_id:
             header["WMGENID"] = self.generation_id
         # Only pass ``compress`` when compressing: fitsio warns about (and
-        # ignores) a placeholder value such as "NOT_SET".
-        kwargs = {"compress": "RICE_1"} if self.compress else {}
+        # ignores) a placeholder value such as "NOT_SET". Rice would quantize a
+        # float plane, and the 0 of a masked pixel would come back as +-1e-11.
+        kwargs = {}
+        if self.compress:
+            is_float = data is not None and np.asarray(data).dtype.kind == "f"
+            kwargs = {"compress": "GZIP_2", "qlevel": 0} if is_float else {"compress": "RICE_1"}
         with self._lock:
             self.identities[hdu_index] = extname
             if not self._opened:

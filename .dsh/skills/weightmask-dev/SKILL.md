@@ -14,7 +14,7 @@ measurement, forced photometry, profile fitting, difference imaging). See `docs/
 
 ## Contract
 
-- Canonical YAML config surface: `flat_masking`, `dark_masking`, `no_data`, `saturation`,
+- Canonical YAML config surface: `flat_masking`, `dark_masking`, `no_data`, `bad_columns`, `saturation`,
   `sep_background`, `cosmic_ray`, `sep_objects`, `streak_masking`, `variance`,
   `confidence_params`, `output_params`.
 - NumPy array/header contract with named quality bits (`QualityBit`, 7 bits

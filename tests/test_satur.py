@@ -3,7 +3,9 @@ import unittest.mock
 
 import numpy as np
 
+from weightmask.config import section_config
 from weightmask.satur import (
+    _pile_up_start,
     _tail_histogram,
     detect_saturated_pixels,
     estimate_saturation_robust_clump,
@@ -328,6 +330,52 @@ class TestGrowBleedTrails(unittest.TestCase):
             "bleed_grow_vertical": 10,
             "bleed_grow_horizontal": 0,
         }
+
+    @staticmethod
+    def _flat_fielded_field(seed=3):
+        """A star field whose bright stars are clipped at 65535 ADU before the division by the flat."""
+        rng = np.random.default_rng(seed)
+        yy, xx = np.mgrid[:600, :600]
+        raw = np.full((600, 600), 3000.0)
+        for flux, y, x in zip(rng.uniform(5e3, 2e5, 60), *rng.uniform(10, 590, (2, 60)), strict=True):
+            raw += flux * np.exp(-((yy - y) ** 2 + (xx - x) ** 2) / (2 * 2.5**2))
+        raw += rng.normal(0, 50, raw.shape)
+        clipped = raw >= 65535
+        flat = 1 + 0.02 * np.sin(xx / 60) * np.cos(yy / 80)
+        return (np.minimum(raw, 65535) / flat).astype(np.float32), clipped
+
+    def test_saturated_pixels_that_the_flat_spread_are_all_found(self):
+        data, clipped = self._flat_fielded_field()
+        # The archive clips the image again and writes that level as SATURATE.
+        level = np.percentile(data[clipped], 40)
+        data = np.minimum(data, level).astype(np.float32)
+        yy, xx = np.mgrid[: data.shape[0], : data.shape[1]]
+        sky = 3000 + 200 * np.sin(xx / 100) + 200 * np.cos(yy / 100)
+        for name, image in (("with its sky", data), ("sky subtracted", (data - sky).astype(np.float32))):
+            with self.subTest(name):
+                _, _, mask = detect_saturated_pixels(image, {"SATURATE": level}, section_config("saturation"))
+                self.assertGreater(np.mean(mask[clipped]), 0.99)
+                self.assertGreater(np.min(data[mask]), 0.85 * 65535)
+
+    def test_the_wings_of_bright_stars_are_no_pile_up(self):
+        values = 65535.0 * np.random.default_rng(5).power(0.2, 200_000)  # ever fewer pixels up to full scale
+        values = values[values < 60_000].astype(np.float32)
+        self.assertIsNone(_pile_up_start(values, 65535.0, section_config("saturation")["histogram_params"]))
+
+    def test_a_sky_near_full_scale_is_no_pile_up(self):
+        sky = np.random.default_rng(6).normal(55_000, 200, 40_000).astype(np.float32)
+        self.assertIsNone(_pile_up_start(sky, 65535.0, section_config("saturation")["histogram_params"]))
+
+    def test_one_hot_pixel_does_not_switch_the_level_of_the_header_off(self):
+        data = np.random.default_rng(7).normal(1000, 10, (200, 200)).astype(np.float32)
+        data[50:55, 60:90] = 20_000.0
+        for hot in (0, 28_000, 1e6):
+            with self.subTest(hot=hot):
+                data[150, 150] = hot
+                level, _, mask = detect_saturated_pixels(data, {"SATURATE": 20_000.0}, section_config("saturation"))
+                self.assertLessEqual(level, 20_000.0)
+                self.assertTrue(mask[50:55, 60:90].all())
+                self.assertEqual(np.count_nonzero(mask), 150 + (hot > 0))
 
     def test_grow_bleed_trails_disabled(self):
         """Test that no growth occurs when mask_bleed_trails is False."""

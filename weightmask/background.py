@@ -96,6 +96,9 @@ def _estimate_sep_tiered(sci_data, mask, box_size, filter_size, max_box_size, ed
                 fh=filter_size,
                 maskthresh=0.0,
             )
+            if bkg.globalback == 0 and bkg.globalrms == 1:
+                # What SEP returns, without an error, when more than half of every box is masked.
+                raise RuntimeError("more than half of every box is masked")
             bkg_map = bkg.back()
             bkg_rms_map = _fill_rms_dips(bkg.rms(), current_box)
             print(f"    SEP background global RMS: {bkg.globalrms:.3f} (box={current_box})")
@@ -394,12 +397,13 @@ def _repair_negative_dips(bkg_map, sci_data, bkg_rms_map, mask, sigma, max_frac,
     return out.astype(np.asarray(bkg_map).dtype, copy=False)
 
 
-def estimate_background(sci_data, mask, config, diagnostics=None):
+def estimate_background(sci_data, mask, config, diagnostics=None, no_data=None):
     """Background and background-RMS maps, or ``(None, None)`` on failure.
 
     ``config`` is the ``sep_background`` section. ``diagnostics``, if given, is
     filled with ``effective_method``, ``fallback``, ``dip_repaired`` and the SEP
-    ``box_size`` that built the map (absent when no SEP mesh was used).
+    ``box_size`` that built the map (absent when no SEP mesh was used). ``no_data`` marks the
+    pixels without a measurement, such as the empty border of a mosaic: they do not count as crowding.
     """
     cfg = section_config("sep_background", config)
     method = cfg["method"]
@@ -410,7 +414,8 @@ def estimate_background(sci_data, mask, config, diagnostics=None):
 
     bkg_map, bkg_rms_map = None, None
     if method == "sep":
-        mask_fraction = np.mean(mask)
+        exposed = np.ones(mask.shape, dtype=bool) if no_data is None else ~no_data
+        mask_fraction = np.mean(mask[exposed]) if np.any(exposed) else 1.0
         if mask_fraction > cfg["mask_threshold"]:
             print(f"    WARNING: High mask coverage ({mask_fraction:.1%}). Proactively falling back to global mode.")
             bkg_map, bkg_rms_map = _estimate_global_sep(sci_data, mask)

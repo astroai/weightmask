@@ -39,7 +39,7 @@ def _format_sky_output(sky_map, output_params, mesh_box):
     if output_params["sky_format"].lower() != "mesh":
         return sky_map, {}
     if mesh_box is None:
-        print("    WARNING: sky_format=mesh but no SEP box available; writing full sky map.")
+        print("    WARNING: sky_format=mesh but this sky is not the spline of a SEP mesh; writing the full sky map.")
         return sky_map, {}
     sky_out, sky_cards = sky_to_mesh(sky_map, mesh_box)
     print(f"    Sky mesh product: {sky_out.shape} (box={mesh_box})")
@@ -184,6 +184,8 @@ def process_image(
     sci_data_full = np.asarray(sci_data_full)
     if sci_data_full.ndim != 2 or sci_data_full.size == 0:
         raise ValueError("science data must be a nonempty 2-D image")
+    if min(sci_data_full.shape) < 8:
+        raise ValueError(f"science data of {sci_data_full.shape} pixels is too small; each side needs at least 8")
     saturation_data = sci_data_full
     sci_data_full = np.ascontiguousarray(sci_data_full, dtype=np.float32)
     sci_shape = sci_data_full.shape
@@ -263,7 +265,9 @@ def process_image(
     # Calculate preliminary background RMS for CR and Bleed masking
     print("  Calculating preliminary background RMS...")
     with _timed(timings, "background_prelim"):
-        prelim_bkg_map, prelim_bkg_rms = estimate_background(sci_data_full, interim_mask_bool, sep_bg_cfg)
+        prelim_bkg_map, prelim_bkg_rms = estimate_background(
+            sci_data_full, interim_mask_bool, sep_bg_cfg, no_data=nodata_mask
+        )
     if prelim_bkg_map is None:
         raise RuntimeError("background estimation failed")
 
@@ -330,7 +334,7 @@ def process_image(
                 # estimated with the pre-bleed/pre-CR mask, and iteration 0 masks
                 # out the bleed and cosmic-ray pixels found since.
                 bkg_map, bkg_rms_map = estimate_background(
-                    sci_data_full, total_mask_for_bg, sep_bg_cfg, diagnostics=bg_diag
+                    sci_data_full, total_mask_for_bg, sep_bg_cfg, diagnostics=bg_diag, no_data=nodata_mask
                 )
             if bkg_map is None:
                 raise RuntimeError("background estimation failed")
@@ -359,7 +363,7 @@ def process_image(
             sky_map, final_bkg_rms_map = last_bkg_map, last_bkg_rms_map
         else:
             sky_map, final_bkg_rms_map = estimate_background(
-                sci_data_full, final_full_mask, sep_bg_cfg, diagnostics=bg_diag
+                sci_data_full, final_full_mask, sep_bg_cfg, diagnostics=bg_diag, no_data=nodata_mask
             )
     if sky_map is None:
         raise RuntimeError("background estimation failed")
@@ -436,7 +440,9 @@ def process_image(
     if offsets is not None:
         sky_map = sky_map + offsets
     with _timed(timings, "sky_mesh"):
-        sky_out, sky_cards = _format_sky_output(sky_map, config["output_params"], bg_diag.get("box_size"))
+        # The step between two amplifiers has no place between the nodes of a mesh.
+        mesh_box = bg_diag.get("box_size") if offsets is None else None
+        sky_out, sky_cards = _format_sky_output(sky_map, config["output_params"], mesh_box)
     header_info["sky_cards"] = sky_cards
     header_info["contract_product"] = contract_product
 

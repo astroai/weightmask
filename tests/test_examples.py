@@ -11,7 +11,7 @@ import pytest
 from astropy.io import fits
 
 from examples import cfht_megaprime_example as cfht
-from examples import real_world_robustness as robustness
+from examples import complex_simulation_example as simulation
 from examples import test_real_mef as real_mef
 
 
@@ -88,15 +88,13 @@ def test_http_success_with_truncated_fits_preserves_existing_science(tmp_path, m
     assert sorted(path.name for path in tmp_path.iterdir()) == [target.name]
 
 
-def test_robustness_example_finds_config_outside_repo(tmp_path, monkeypatch):
+def test_the_simulated_defects_get_no_weight(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-
-    def run(config, *args, **kwargs):
-        assert Path(config).is_file()
-        return {"Streaks": (0.0, 0.0)}
-
-    with patch.object(robustness, "run_masking_test", side_effect=run):
-        robustness.demonstrate_robustness()
+    recovered = simulation.main([])
+    assert min(recovered.values()) > 0.95, recovered
+    names = {f"simulated_{name}.fits" for name in ("science", "mask", "weight", "sky")}
+    assert {path.name for path in (tmp_path / "test_outputs").iterdir()} == names
+    assert np.mean(fits.getdata(tmp_path / "test_outputs" / "simulated_weight.fits") == 0) < 0.05
 
 
 def test_real_mef_example_reports_missing_input(tmp_path, monkeypatch):

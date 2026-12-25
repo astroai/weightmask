@@ -65,6 +65,16 @@ class TestChipReplicaGeometry(unittest.TestCase):
         cleared = replica_indices(geoms)
         self.assertEqual(cleared, {0, 1})
 
+    def test_the_angle_and_offset_of_a_line_are_measured(self):
+        yy, xx = np.mgrid[:101, :101] - 50.0
+        for angle in (0, 20, 45, 80, 110, 160):
+            with self.subTest(angle=angle):
+                across = -np.sin(np.radians(angle)) * xx + np.cos(np.radians(angle)) * yy
+                along = np.cos(np.radians(angle)) * xx + np.sin(np.radians(angle)) * yy
+                line = line_geometry(*np.nonzero((np.abs(across - 7) < 1) & (np.abs(along) < 40)), xx.shape)
+                self.assertAlmostEqual(line["angle_deg"] % 180, angle, delta=0.5)
+                self.assertAlmostEqual(abs(line["offset_px"]), 7, delta=0.2)
+
     def test_catalog_keeps_disconnected_components_separate(self):
         repeated = _column((64, 64), 12)
         unique = np.zeros((64, 64), bool)

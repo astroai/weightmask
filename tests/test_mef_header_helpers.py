@@ -59,10 +59,14 @@ class TestStripCompressionKeywords(unittest.TestCase):
         self.assertIsNone(strip_compression_keywords(None))
 
     def test_every_fpack_card_is_removed(self):
-        stripped = strip_compression_keywords({**_COMPRESSION_CARDS, "OBJECT": "M31", "NAXIS": 2})
-        for name in _COMPRESSION_CARDS:
-            self.assertNotIn(name, stripped, name)
-        self.assertEqual(stripped, {"OBJECT": "M31", "NAXIS": 2})
+        stripped = strip_compression_keywords({**_COMPRESSION_CARDS, "OBJECT": "M31"})
+        self.assertEqual(stripped, {"OBJECT": "M31"})
+
+    def test_the_layout_of_the_input_is_removed(self):
+        layout = {"XTENSION": "BINTABLE", "NAXIS": 2, "NAXIS1": 8, "NAXIS2": 4644, "PCOUNT": 9, "TFIELDS": 1}
+        layout |= {"TTYPE1": "COMPRESSED_DATA", "TFORM1": "1PB(1)", "ZNAXIS1": 2112, "BLANK": -32768}
+        science = {"NAXISX": 1, "TFORMAT": "a", "BLANKET": 2}
+        self.assertEqual(strip_compression_keywords({**layout, **science}), science)
 
     def test_the_input_header_is_not_mutated(self):
         original = {**_COMPRESSION_CARDS, "OBJECT": "M31"}
@@ -70,8 +74,8 @@ class TestStripCompressionKeywords(unittest.TestCase):
         strip_compression_keywords(original)
         self.assertEqual(original, before)
 
-    def test_an_uncompressed_header_is_returned_unchanged(self):
-        clean = {"NAXIS": 2, "OBJECT": "M31", "EXPTIME": 120.0}
+    def test_a_header_without_such_cards_is_returned_unchanged(self):
+        clean = {"OBJECT": "M31", "EXPTIME": 120.0}
         self.assertEqual(strip_compression_keywords(clean), clean)
 
     def test_cards_without_a_keyword_are_dropped(self):

@@ -322,7 +322,7 @@ def detect_cosmic_rays(
     if sky_map is not None and bkg_rms_map is not None:
         # The measured noise of the sky and the photon noise of the sources. L.A.Cosmic would take both
         # from the pixel values, which is wrong once the sky is subtracted.
-        variance = rms_or_robust(bkg_rms_map) ** 2 + (sci_data - sky_map) / gain
+        variance = rms_or_robust(bkg_rms_map) ** 2 + np.maximum(sci_data - sky_map, 0) / gain
 
     def lacosmic(inmask, sigclip, objlim, niter):
         crmask, _ = detect_cosmics(

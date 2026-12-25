@@ -242,17 +242,6 @@ def _ccd_name(header):
     return None
 
 
-def _image_shape(header):
-    try:
-        nx = int(header["NAXIS1"])
-        ny = int(header["NAXIS2"])
-    except Exception:
-        return None
-    if header.get("NAXIS", 2) != 2 or nx <= 0 or ny <= 0:
-        return None
-    return (ny, nx)
-
-
 def _detector_keys(handle):
     """(HDU index, detector key) of every image of ``handle`` that names its CCD.
 
@@ -266,8 +255,9 @@ def _detector_keys(handle):
         except Exception:
             continue
         name = _ccd_name(header)
-        shape = _image_shape(header)
-        if name and shape:
+        info = handle[index].get_info()  # the header of a compressed image describes the table that holds it
+        if name and info.get("hdutype") == 0 and info.get("ndims") == 2:
+            shape = tuple(handle[index].get_dims())
             yield index, (name, shape, turns[name, shape])
             turns[name, shape] += 1
 
@@ -496,6 +486,11 @@ def run_pipeline(argv=None) -> int:
         if persistence:
             detector_priors = build_persistence_priors(input_path, hdus_to_process, persistence)
             print(f"Persistence prior for {len(detector_priors)} HDU(s) from {len(persistence)} other exposure(s).")
+            if len(detector_priors) < len(hdus_to_process):
+                print(
+                    f"  WARNING: no prior for {len(hdus_to_process) - len(detector_priors)} HDU(s). Each needs at least two "
+                    "other exposures with an image of the same shape and the same CCDNAME."
+                )
         try:
             process_success_count = process_all_hdus(
                 hdus_to_process,

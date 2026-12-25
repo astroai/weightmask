@@ -346,6 +346,15 @@ class TestBadPixels(unittest.TestCase):
         for pedestal in (0, 100, -100):
             np.testing.assert_array_equal(detect_dark_hot_pixels(data + pedestal, {}), expected)
 
+    def test_a_dark_in_whole_numbers_with_little_noise_is_not_all_hot(self):
+        # More than half of the pixels hold one value, so that the median deviation is 0.
+        rng = np.random.default_rng(1)
+        for noise, step in ((0.0, 1.0), (0.3, 1.0), (0.6, 1.0), (0.3, 0.01), (0.6, 0.01)):
+            with self.subTest(noise=noise, step=step):
+                dark = (step * np.rint(rng.normal(300.0, noise, (256, 256)))).astype(np.float32)
+                dark[100, 50] += 20 * step
+                self.assertEqual(np.argwhere(detect_dark_hot_pixels(dark, {})).tolist(), [[100, 50]])
+
     def test_dark_configuration_rejects_unknown_keys_and_invalid_sigma(self):
         for config in (
             {"col_enable": True},

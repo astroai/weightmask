@@ -72,6 +72,20 @@ def nan_reduce(function, values, axis):
     return result
 
 
+def mad_scatter(values, center):
+    """Robust scatter of ``values`` about ``center``: 1.4826 times their median absolute deviation.
+
+    When more than half of the values are equal, which is common among whole numbers with little noise,
+    that is 0 and every other value would be an outlier. The scatter is then the largest that rounding
+    to the values' own step, 1 at most, can hide in this way.
+    """
+    scatter = 1.4826 * float(np.median(np.abs(values - center)))
+    if scatter == 0:
+        steps = np.diff(np.unique(values))
+        scatter = 1.4826 * 0.5 * min(1.0, float(steps.min())) if steps.size else 0.0
+    return scatter
+
+
 def paths_alias(first, second):
     """Whether filenames refer to the same destination, including links."""
     if os.path.realpath(first) == os.path.realpath(second):
