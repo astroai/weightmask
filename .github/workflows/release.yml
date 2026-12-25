@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release, e.g. 0.4.0 (must already be in pyproject.toml, _version.py and CHANGELOG.md)"
+        description: "Version to release, e.g. 0.4.1 (must already be in pyproject.toml, _version.py and CHANGELOG.md)"
         required: true
         type: string
       dry_run:

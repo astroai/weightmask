@@ -480,7 +480,8 @@ ivar = g² F² / (S g F + RN²)
 Flat-fielded Poisson weight. Exact Poisson plus read noise at `F = 1`.
 The packaged configuration then adds
 `flat_rel_noise: 0.003` and `rescale_variance: true`. For the bare formula, set
-them to `0` and `false`; a key that a configuration omits keeps its packaged value.
+them to `0` and `false`; a key that a configuration omits keeps its packaged value, and
+so does a section without any key.
 
 ### Python
 
