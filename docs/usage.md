@@ -47,6 +47,12 @@ quality flags or distortion tables. Pin one extension with
 `--hdu` wins if both are given, and says so). Parallel HDU workers:
 `--nproc` (default `min(8, ncpu)`; `0` or `1` is sequential).
 
+The workers are threads of one process, which takes about 5 GB for a MegaCam exposure of 40
+CCDs with four of them. Threads wait for each other in Python and in SEP: on four cores, four
+CCDs at once take 13 s each in four threads and 8 s in four processes, as much as one alone.
+For many exposures, start several runs with `--nproc 1` side by side instead of one after the
+other with more workers, as many as cores and memory allow.
+
 The flat, dark and keep-map are matched to each science HDU **by index**, so
 `--flat_image`, `--dark_image` and `--badpix_mask` reject an `[N]` spec rather
 than ignoring it. A flat or dark MEF shorter than the science MEF is an error

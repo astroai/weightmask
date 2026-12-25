@@ -5,9 +5,12 @@
 Faster, with the same masks and sky maps, and fixes for faults on unusual input. The weights
 and the inverse variance of a CCD change by one factor, see "Fixed".
 
-On whole public CFHT MegaCam exposures (36 or 40 CCDs, `--nproc 4` on four cores) the masks
-and the sky maps are the same as with 0.4.0, pixel for pixel, and a run takes 134 to 152 s
-instead of 234 to 319 s.
+Eleven whole public CFHT MegaCam exposures were run with both versions, 424 CCDs in all, two
+of the exposures for the first time. The masks and the sky maps are the same, pixel for pixel.
+With `--nproc 4` on four cores an exposure takes 157 s instead of 273 s on average, and half
+the CPU time. The masks and sky maps of 28 images of other cameras (Hubble, ZTF, Pan-STARRS,
+Gemini GMOS, ESO HAWK-I and OmegaCAM) and of raw MegaCam frames are the same too. Three of
+them are stitched Hubble mosaics.
 
 ### Performance
 
@@ -29,7 +32,8 @@ instead of 234 to 319 s.
 
 - The inverse variance is scaled so that the sky has a scatter of 1. The scatter was measured
   on 100,000 pixels, which left the inverse variance of each CCD off by 0.8% at random. It is
-  measured on a million now, for 0.25%.
+  measured on a million now, for 0.25%. Against 0.4.0 the weights of a CCD change by one factor,
+  between 0.977 and 1.019 on the 424 CCDs.
 - Read-only arrays, such as memory maps and the arrays of other libraries, are taken by the
   Python functions. SEP refuses them, and the sky was one number for the whole image.
 - The masked pixels of a NumPy masked array, image or flat, become `BAD` in `process_image`.
