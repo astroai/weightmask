@@ -69,8 +69,9 @@ For each CCD, check that
 - no good pixel has `INVALID_VARIANCE`, and every pixel the archive blanked with 0 has
   `NO_DATA` or `BAD`;
 - `STREAK` covers a trail that can be seen, and nothing else. Look at the pictures. For
-  0.4.0 it was wrong on 14,428 pixels: 2,768 of `2813842p`, 1,723 of `1851960p`, 755 of
-  `2780860p` and 9,182 of `3092612p`, at the edge of a halo.
+  0.4.0 it was wrong on 13,995 pixels: 9,182 of `3092612p`, at the edge of a halo, 1,687 of
+  `1851960p` and 736 of `1774908p`, where every star is a dash, 1,527 of `2813842p` and
+  863 of `2514827p`.
 
 Add a few exposures picked at random that nobody has looked at yet. While 0.4.0 was
 prepared, the first two batches of new exposures both showed new faults.
@@ -85,6 +86,8 @@ used, and the first frames from elsewhere showed six faults. These are public:
 | Hubble ACS `jclt78jkq_flc` and `jclt78jmq_flc` | header cards without a keyword; the `DQ` value 4096 marks the cosmic rays, which outnumber the stars; a peak that is in both frames is a star or a hot pixel |
 | Hubble WFC3/IR `idq271rbq_flt` | the same with few stars and many hot pixels |
 | a Pan-STARRS stack, in linear flux | the sky is subtracted and there are no cosmic rays |
+| Hubble ACS `hst_9822_49_acs_wfc_f814w_j8pu49_drc` | a stitched mosaic of a normal field, a third of it empty |
+| Hubble ACS `hst_10775_60_acs_wfc_f606w_j9l960_drc` | the same of the core of the cluster 47 Tuc, where hardly any sky is free |
 | Gemini GMOS `N20170926S0120`, raw | twelve amplifiers that share three CCD names |
 | ESO OmegaCAM, raw | an overscan that no header card gives |
 | MegaCam `2501491o` and `2514827o`, raw | the step between two bias levels; no trail |
