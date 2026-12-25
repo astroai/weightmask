@@ -4,9 +4,16 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+from skimage.measure import find_contours
 
 from weightmask.config import section_config
-from weightmask.streaks import _contour_candidates, _largest_contiguous_run, _refine_trail_mask, _too_bright
+from weightmask.streaks import (
+    _contour_candidates,
+    _largest_contiguous_run,
+    _long_contours,
+    _refine_trail_mask,
+    _too_bright,
+)
 
 
 def _mask_cfg(**overrides):
@@ -14,6 +21,29 @@ def _mask_cfg(**overrides):
 
 
 class TestCandidatesAndComponents(unittest.TestCase):
+    def test_dropping_short_groups_first_leaves_the_long_contours_as_they_were(self):
+        rng = np.random.default_rng(5)
+        img = np.clip(rng.normal(0.0, 1.0, (300, 260)), 0.0, None).astype(np.float32)
+        rows, cols = np.mgrid[:300, :260]
+        img[np.abs(rows - cols - 20) < 3] += 6.0  # a trail
+        img[np.abs(np.hypot(rows - 150, cols - 100) - 60) < 2] += 6.0  # a ring: two contours, one inside
+        img[40:44, 100:200], img[41, 150] = 6.0, np.nan
+        img[299, 100:220] = 6.0
+        for level in (1.5, 2.5):
+            everything = find_contours(img, level, fully_connected="high")
+            for span in (30.0, 100.0, 1000.0):
+
+                def long(contours, span=span):
+                    return [c for c in contours if np.hypot(*np.ptp(c, axis=0)) >= span]
+
+                found = _long_contours(img, level, span)
+                self.assertLess(len(found), len(everything) / 2)
+                expected = long(everything)
+                self.assertEqual(len(long(found)), len(expected))
+                for ours, theirs in zip(long(found), expected):
+                    np.testing.assert_array_equal(ours, theirs)
+        self.assertGreater(len(long(everything, 100.0)), 2)
+
     def test_a_contour_candidate_lies_along_its_bar(self):
         yy, xx = np.mgrid[:300, :400] - np.array([150.0, 200.0])[:, None, None]
         config = section_config("streak_masking")
