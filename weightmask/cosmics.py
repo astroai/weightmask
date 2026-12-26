@@ -73,8 +73,8 @@ def _get_psf_peakiness(fwhm):
     return (kernel / kernel.sum())[1, 1]
 
 
-# The bright peaks that show how sharp the stars are: their least SNR, how many must have light on all sides, and
-# their least share where stars are undersampled. More cosmic rays than such stars would spoil the measurement.
+# The bright peaks that show how sharp the stars are: their least SNR, how many of them must have light on all four
+# sides, and, where stars are undersampled, the least share of them that must. Cosmic rays rarely have that light.
 _BRIGHT_PEAK_SIGMA, _MIN_STARS, _MIN_STAR_SHARE = 100.0, 20, 0.5
 # Below this FWHM in pixels (sigma 1) a star can be as sharp as a cosmic ray, and noise tips the balance.
 _UNDERSAMPLED_FWHM = 2.355
@@ -114,11 +114,11 @@ def _bright_peaks(sci_data, sky_map, bkg_rms_map, existing_mask):
 
 
 def _fwhm_from_stars(_where, snr, stamps, lit):
-    """FWHM in pixels of a Gaussian as peaked as the image's sharp stars, or None if it cannot be told.
+    """FWHM in pixels of a Gaussian as sharp as the image's bright stars, or None if it cannot be measured.
 
-    A cosmic ray on a galaxy has light on all sides too, and is sharper than any star. Resolved stars are all about as
-    sharp, so their sharpest quarter tells the width, and such cosmic rays do not fill it. The sharpness of an
-    undersampled star depends on where in its pixel it lies, so there the sharpest tenth tells.
+    The bright peaks with light on all four sides are stars, and some cosmic rays on galaxies, which are sharper than
+    any star. The 75th percentile of the sharpness leaves those out. The sharpness of an undersampled star depends on
+    where in its pixel it is centered; there the 90th percentile counts, and stars must outnumber cosmic rays.
     """
     bright = snr > _BRIGHT_PEAK_SIGMA
     stars = stamps[bright & lit]
