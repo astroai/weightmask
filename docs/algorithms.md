@@ -142,16 +142,19 @@ A star whose light falls on hardly more than one pixel is as sharp as a cosmic r
 PSF gate therefore uses the smaller of two widths: the one from the header (`SEEING` and
 a pixel scale, else `psf_fwhm_guess`), and the one measured on the image's own bright
 stars (100 sky RMS or more), which have light on all four sides. The measurement needs 20
-stars, and more stars than cosmic rays. Below 2.4 pixels FWHM the gate also allows for the
-noise of the pixels and applies to the second pass. A real hit as faint and as wide as a
-star is then lost.
+such peaks and takes the sharpest quarter of them: cosmic rays on galaxies are among them, and
+are sharper than any star. Where that gives less than 2.4 pixels FWHM, the sharpness of a star
+depends on where in its pixel it lies. There the measurement takes the sharpest tenth and needs
+more stars than cosmic rays, and the gate also allows for the noise of the pixels and applies
+to the second pass. A real hit as faint and as wide as a star is then lost.
 
-Where the width cannot be measured, because stars are few or cosmic rays outnumber them,
-each peak above 30 sky RMS is judged by itself. It is a star when there is light on all
-four sides of its 5x5 pixels, and each of its 3x3 pixels rises above the faintest of the
-5x5 by at least 5% of what the peak does. On two Hubble ACS exposures this lets 0.4% of
-the bright hits go. Some stars sharper than 2 pixels FWHM are still lost: where the
-pipeline of the camera flags cosmic rays, prefer its flags.
+Where the width cannot be measured, because stars are few or cosmic rays outnumber
+undersampled ones, each peak above 30 sky RMS is judged by itself. It is a star when there is
+light on all four sides of its 5x5 pixels, and each of its 3x3 pixels rises above the faintest
+of the 5x5 by at least 5% of what the peak does. A cosmic ray on a compact galaxy passes for a
+star that way. On two Hubble ACS exposures the rule lets 0.4% of the bright hits go. Some stars
+sharper than 2 pixels FWHM are still lost: where the pipeline of the camera flags cosmic rays,
+prefer its flags.
 
 The charge of a hit diffuses into the pixels beside it (0.4 to 0.5 pixel sigma in
 a thick CCD). Two settings follow from that. `objlim` compares the Laplacian of a
