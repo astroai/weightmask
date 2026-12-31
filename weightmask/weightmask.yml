@@ -69,11 +69,13 @@ cosmic_ray:
   sigclip: 8.5                   # historical shipped value; fixed dimensionless L.A.Cosmic significance
   objlim: 5.0                    # contrast vs neighboring objects (stellar-core veto); higher
                                  # also drops hits whose charge spread into the next pixels
+  objlim_resolved: 0.4           # multiply objlim where the stars of the image are measured to be 2.4
+                                 # pixels wide or more: they are safe, and hits on galaxies are found; 1 disables
   niter: 2                       # astroscrappy iterations
   dynamic_objlim: true           # raise objlim with the fraction of the frame already masked
   psf_aware: true                # extra peakiness gate so stars are not taken as CRs
-  psf_fwhm_guess: 3.0            # pixels; FWHM used by that gate without SEEING in the header;
-                                 # sharper stars are measured on the image
+  psf_fwhm_guess: 3.0            # pixels; FWHM used by that gate where the header has no SEEING
+                                 # and the image too few bright stars to measure it
   dilate_cr: false               # extra morphological grow of CR (usually off)
   dilation_radius: 0             # pixels; used only if dilate_cr
   max_component_area: 12         # drop CR islands larger than this (likely stars/bleed), unless

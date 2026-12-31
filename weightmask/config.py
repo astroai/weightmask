@@ -262,6 +262,7 @@ CONFIG_SCHEMA = {
     "cosmic_ray": {
         "sigclip": _POSITIVE,
         "objlim": _POSITIVE,
+        "objlim_resolved": _POSITIVE,
         "niter": _NONNEGATIVE_INTEGER,
         "dynamic_objlim": _BOOL,
         "psf_aware": _BOOL,

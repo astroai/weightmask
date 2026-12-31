@@ -75,7 +75,8 @@ def _get_psf_peakiness(fwhm):
 
 # The bright peaks that show how sharp the stars are: their least SNR, how many of them must have light on all four
 # sides, and, where stars are undersampled, the least share of them that must. Cosmic rays rarely have that light.
-_BRIGHT_PEAK_SIGMA, _MIN_STARS, _MIN_STAR_SHARE = 100.0, 20, 0.5
+# Fainter peaks are used only where the brighter ones are too few.
+_BRIGHT_PEAK_SIGMA, _MIN_STARS, _MIN_STAR_SHARE = (100.0, 50.0), 20, 0.5
 # Below this FWHM in pixels (sigma 1) a star can be as sharp as a cosmic ray, and noise tips the balance.
 _UNDERSAMPLED_FWHM = 2.355
 # A peak above this SNR is a star when all of its 3x3 pixels have this share of its light or more.
@@ -120,9 +121,12 @@ def _fwhm_from_stars(_where, snr, stamps, lit):
     any star. The 75th percentile of the sharpness leaves those out. The sharpness of an undersampled star depends on
     where in its pixel it is centered; there the 90th percentile counts, and stars must outnumber cosmic rays.
     """
-    bright = snr > _BRIGHT_PEAK_SIGMA
-    stars = stamps[bright & lit]
-    if len(stars) < _MIN_STARS:
+    for least_snr in _BRIGHT_PEAK_SIGMA:
+        bright = snr > least_snr
+        stars = stamps[bright & lit]
+        if len(stars) >= _MIN_STARS:
+            break
+    else:
         return None
     peakiness = np.percentile(stars[:, 2, 2] / stars[:, 1:4, 1:4].sum(axis=(1, 2)), (75, 90))
     # The inverse of _get_psf_peakiness.
@@ -228,15 +232,15 @@ def _adjust_dynamic_objlim(enabled, existing_mask, objlim):
 def _fwhm_from_header(header, default):
     """Pixels from SEEING (arcsec) and a pixel scale, else ``default``."""
     if header is None:
-        return float(default)
+        return default
     seeing = header.get("SEEING")
     pix = next((header.get(k) for k in ("PIXSCAL1", "PIXSCALE", "PIXSIZE") if header.get(k) is not None), None)
     try:
         seeing_f, pix_f = float(seeing), float(pix)
     except (TypeError, ValueError):
-        return float(default)
+        return default
     if not np.isfinite(seeing_f) or not np.isfinite(pix_f) or pix_f <= 0 or seeing_f <= 0:
-        return float(default)
+        return default
     return seeing_f / pix_f
 
 
@@ -815,7 +819,7 @@ def detect_cosmic_rays(
         )
         return np.ascontiguousarray(crmask_out, dtype=bool) & ~star_cores
 
-    psf_fwhm = _fwhm_from_header(header, cfg["psf_fwhm_guess"])
+    psf_fwhm = _fwhm_from_header(header, None)
     star_cores = np.zeros(sci_data.shape, dtype=bool)
     if cfg["psf_aware"] and sky_map is not None and bkg_rms_map is not None:
         peaks = _bright_peaks(sci_data, sky_map, bkg_rms_map, existing_mask)
@@ -824,7 +828,11 @@ def detect_cosmic_rays(
             star_cores[_star_like(*peaks)] = True
             star_cores = binary_dilation(star_cores, _TOUCHING)
         else:
-            psf_fwhm = min(psf_fwhm, measured)
+            psf_fwhm = measured if psf_fwhm is None else min(psf_fwhm, measured)
+            if measured >= _UNDERSAMPLED_FWHM:
+                objlim *= cfg["objlim_resolved"]
+    if psf_fwhm is None:
+        psf_fwhm = float(cfg["psf_fwhm_guess"])
 
     def without_stars(mask):
         return _apply_psf_protection(mask, sci_data, psf_fwhm, gain, read_noise, bkg_rms_map, sky_map)
