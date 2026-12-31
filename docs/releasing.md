@@ -92,6 +92,18 @@ used, and the first frames from elsewhere showed six faults. These are public:
 | ESO OmegaCAM, raw | an overscan that no header card gives |
 | MegaCam `2501491o` and `2514827o`, raw | the step between two bias levels; no trail |
 
+Before a release that changes the cosmic-ray search, run `benchmarks/dark_hits.py`. It lays
+real hits, cut from dark frames, on real galaxies and sky, so no finder chose them, and
+counts the Gaia stars that lose core pixels. It downloads its own data.
+
+| hits flagged at their peak | 0.4.1 | now |
+|---|---|---|
+| on galaxies, 24 random CCDs (618 hits) | 31% | 85% |
+| the same, hits above 30 sigma (300) | 43% | 98% |
+| on galaxies, 9 CCDs with stars of 2.1 to 2.4 pixels (226 hits) | 27% | 75% |
+| on the sky, all 33 CCDs (3,855 hits) | 98% | 98% |
+| Gaia stars that lose core pixels, of 1,493 | 1 | 1 |
+
 Run one exposure with its flat and mask as well. The headers of the `p` files name them
 in `IMRED_FF` and `IMRED_MK`, and the same address serves most of them. The mask is a
 keep-map for `--badpix_mask`.

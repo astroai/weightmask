@@ -1,3 +1,6 @@
+import contextlib
+import io
+import re
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -191,6 +194,41 @@ class TestCosmics(unittest.TestCase):
 
         self.assertGreater(np.mean([mask[center] for center in centers]), 0.9)
         self.assertLess(np.mean(mask[(light == maximum_filter(light, 3)) & (light > 1000.0)]), 0.1)
+
+    def test_the_width_measured_on_the_image_replaces_the_guess_but_not_a_sharper_header(self):
+        frame, sky, rms, _light = self._sharp_stars(fwhm=4.5, number=300)
+        free = np.zeros(frame.shape, dtype=bool)
+
+        def gates(config, header=None):
+            log = io.StringIO()
+            with contextlib.redirect_stdout(log):
+                detect_cosmic_rays(frame, free, 6e4, 1.6, 5.0, config, bkg_rms_map=rms, sky_map=sky, header=header)
+            return {float(width) for width in re.findall(r"FWHM: ([\d.]+) pix", log.getvalue())}
+
+        measured = gates({})
+        self.assertAlmostEqual(max(measured), 4.5, delta=0.5)
+        self.assertEqual(gates({"psf_fwhm_guess": 2.0}), measured)
+        self.assertEqual(gates({}, {"SEEING": 0.5, "PIXSCAL1": 0.2}), {2.5})
+        self.assertEqual(gates({}, {"SEEING": 2.0, "PIXSCAL1": 0.2}), measured)
+
+    def test_fainter_stars_give_the_width_where_bright_ones_are_few(self):
+        frame, sky, rms, _light = self._sharp_stars(fwhm=3.5, number=500)
+        free = np.zeros(frame.shape, dtype=bool)
+        dim = sky + (frame - sky) * 0.043 + np.random.default_rng(7).normal(0.0, 25.0, frame.shape).astype(np.float32)
+        _where, snr, _stamps, lit = peaks = _bright_peaks(dim, sky, rms, free)
+        self.assertLess(np.count_nonzero(lit & (snr > 100)), 20)
+        self.assertGreater(np.count_nonzero(lit & (snr > 50)), 20)
+        self.assertAlmostEqual(_fwhm_from_stars(*peaks), 3.5, delta=0.35)
+
+    def test_the_lower_limit_for_resolved_stars_leaves_undersampled_ones_alone(self):
+        for fwhm, same in ((1.7, True), (3.5, False)):
+            frame, sky, rms, light = self._sharp_stars(fwhm=fwhm, number=300)
+            rows, cols = np.nonzero((light > 300.0) & (light < 900.0))
+            chosen = np.random.default_rng(8).permutation(rows.size)[:40]
+            frame[rows[chosen], cols[chosen]] += 1500.0
+            low, high = (self._detect(frame, sky, rms, config={"objlim_resolved": factor}) for factor in (0.5, 1.0))
+            self.assertEqual(np.array_equal(low, high), same)
+            self.assertFalse(np.any(high & ~low))
 
     def test_most_sharp_stars_are_kept_among_more_cosmic_rays(self):
         frame, sky, rms, light = self._sharp_stars(number=40)

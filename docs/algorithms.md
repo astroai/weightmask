@@ -138,16 +138,23 @@ The noise that L.A.Cosmic compares with is the measured sky RMS plus the photon 
 the sources above the sky. Its own noise model takes the light from the pixel values, and
 that is wrong once the sky has been subtracted.
 
-A star whose light falls on hardly more than one pixel is as sharp as a cosmic ray. The
-PSF gate therefore uses the smaller of two widths: the one from the header (`SEEING` and
-a pixel scale, else `psf_fwhm_guess`), and the one measured on the image's own bright
-stars (100 sky RMS or more), which have light on all four sides. The measurement needs 20
-such peaks and uses the 75th percentile of their sharpness. It does not use the sharpest,
-because some of them are cosmic rays on galaxies, which are sharper than any star. If this gives
-less than 2.4 pixels FWHM, the stars are undersampled, and the sharpness of each depends on
-where in its pixel it is centered. The measurement then uses the 90th percentile, and only
-where stars outnumber cosmic rays. The gate also allows for the noise of the pixels there, and
-applies to the second pass. A real hit as faint and as wide as a star is then lost.
+A star whose light falls on hardly more than one pixel is as sharp as a cosmic ray, so the
+PSF gate needs the width of the stars. It is measured on the image, on the bright peaks that
+have light on all four sides. The measurement needs 20 such peaks above 100 sky RMS, or above
+50 where the brighter ones are too few, and takes the 75th percentile of their sharpness. It
+does not take the sharpest, because some of them are cosmic rays on galaxies, which are sharper
+than any star. On 24 MegaCam CCDs the width agrees with that of the Gaia stars to 1 to 8%. The
+gate uses this width, or the one from the header (`SEEING` and a pixel scale) if that is
+smaller. `psf_fwhm_guess` counts only where neither is known.
+
+Stars of 2 pixels FWHM or more are safe from L.A.Cosmic itself. There `objlim` is multiplied by
+`objlim_resolved`, because at its full value most hits on galaxies pass for structure of the
+galaxy.
+
+Below 2 pixels FWHM the stars are undersampled, and the sharpness of each depends on where in
+its pixel it is centered. The measurement then uses the 90th percentile, and only where stars
+outnumber cosmic rays. The gate also allows for the noise of the pixels there, and applies to
+the second pass. A real hit as faint and as wide as a star is then lost.
 
 Where the width cannot be measured, because stars are few, or undersampled and outnumbered by
 cosmic rays, each peak above 30 sky RMS is judged by itself. It counts as a star when there is

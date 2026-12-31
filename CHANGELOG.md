@@ -2,17 +2,33 @@
 
 ## Unreleased
 
+This version changes the `CR` masks where the stars are 2 pixels FWHM or wider. Reported by Cail Daley, who also wrote
+the first part of the fix (#88): 552 bright galaxies were missing from 995 survey tiles.
+
 ### Fixed
 
-- A cosmic ray on a compact galaxy is no longer taken for a star. Where the FWHM of the stars
-  could not be measured, each bright peak was judged by itself, and one with light on all four
-  sides counted as a star. A galaxy gives a cosmic ray that light. The FWHM was measured only
-  where bright stars outnumber cosmic rays, and on about 30% of the CCDs of 100 to 190 s MegaCam
-  exposures far from the Milky Way they do not. Where stars are resolved, 20 bright peaks with
-  light on all four sides are now enough. The FWHM comes from the 75th percentile of their
-  sharpness instead of the 90th, because cosmic rays on galaxies are the sharpest of these peaks
-  and could fill the top 10%. On 67 CCDs it is 0.8 to 1.1 times the FWHM of the PSF model.
-  Nothing changes for undersampled stars.
+- A cosmic ray on a compact galaxy is no longer taken for a star. Where the FWHM of the stars could not be measured,
+  each bright peak was judged by itself, and one with light on all four sides counted as a star. A galaxy gives a
+  cosmic ray that light. The FWHM was measured only where bright stars outnumber cosmic rays, and on nine of ten short
+  MegaCam exposures far from the Milky Way they do not. Now 20 bright peaks with light on all four sides are enough,
+  unless the stars are undersampled. The FWHM comes from the 75th percentile of their sharpness instead of the 90th,
+  because cosmic rays on galaxies are the sharpest of these peaks. Where peaks above 100 sky RMS are few, those above 50
+  count (#88).
+- The gate that keeps stars out of `CR` uses the FWHM measured on the image. It used `psf_fwhm_guess` where that was
+  smaller, and with stars 4 pixels wide a guess of 3 let many hits on galaxies go.
+- Stars count as undersampled below 2.0 pixels FWHM, not 2.4.
+
+Real hits from dark frames, laid on galaxies of 24 random MegaCam CCDs, are flagged in 85% of the cases, up from 31%.
+Of those above 30 times the noise 98% are flagged, up from 43%. On the sharpest exposures it is 75%, up from 27%. As
+many Gaia stars lose core pixels as before (1 of 1,493). Known from repeated exposures, 95.8% of the pixels of natural
+hits are flagged, up from 94.4%. The masks of ZTF and Hubble frames do not change.
+
+### Added
+
+- `cosmic_ray.objlim_resolved` (0.5) multiplies `objlim` where the stars of the image are measured to be 2 pixels FWHM or
+  wider. Set it to 1 to keep the old limit.
+- `benchmarks/dark_hits.py` scores the cosmic-ray search on hits that no finder chose, and a small sample of real hits,
+  stars and galaxies is part of the tests.
 
 ## 0.4.1 - 2026-12-25
 
