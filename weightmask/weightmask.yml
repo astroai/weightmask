@@ -70,8 +70,8 @@ cosmic_ray:
   sigclip: 8.5                   # historical shipped value; fixed dimensionless L.A.Cosmic significance
   objlim: 5.0                    # contrast vs neighboring objects (stellar-core veto); higher
                                  # also drops hits whose charge spread into the next pixels
-  objlim_resolved: 0.5           # multiply objlim where the image's own stars are 2 pixels wide (FWHM)
-                                 # or more: they are safe then, and more hits on galaxies are found
+  objlim_resolved: 0.5           # multiply objlim where the image's own stars are not undersampled
+                                 # (about 2 pixels FWHM): they are safe then, and more hits on galaxies are found
   niter: 2                       # astroscrappy iterations
   dynamic_objlim: true           # raise objlim with the fraction of the frame already masked
   psf_aware: true                # extra peakiness gate so stars are not taken as CRs

@@ -390,6 +390,16 @@ class TestBadColumnsInTheImage(unittest.TestCase):
                         self.assertGreater(np.mean(found[rows, columns]), 0.98)
                         self.assertLess(np.count_nonzero(found[signal == 0]), 16)
 
+    def test_a_dark_column_beside_a_bright_one_is_found(self):
+        # The charge that one column lacks is in the next: MegaCam 2785842p, CCD 27, -65 and 33 sky RMS.
+        for levels in ((-65.0, 33.0), (33.0, -65.0), (-26.0, 6.0)):
+            with self.subTest(levels=levels):
+                signal = np.zeros(self.SHAPE)
+                signal[300:, 100:102] = levels
+                found = self._found(signal)
+                self.assertGreater(np.mean(found[300:, 100:102]), 0.98)
+                self.assertLess(np.count_nonzero(found[signal == 0]), 16)
+
     def test_columns_on_both_sides_of_a_blanked_one_are_found(self):
         signal, masked = np.zeros(self.SHAPE), np.zeros(self.SHAPE, dtype=bool)
         signal[:, 99:102] = 26.0

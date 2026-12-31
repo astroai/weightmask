@@ -44,7 +44,8 @@ sky for up to 4,600 rows. `detect_bad_columns` compares the median of every colu
 the columns up to 12 pixels away, in blocks of 64 rows. One or two columns that stand
 `bad_columns.sigma` (5) sky RMS or more above or below them over two blocks in a row are
 `BAD`, with or without a flat, when the columns beside them hold less than a tenth of
-that offset. In blocks of 512 rows a quarter of `sigma` is enough, because the median of a
+that offset. A pair can also be one dark and one bright column, where the second holds the
+charge that the first lacks. In blocks of 512 rows a quarter of `sigma` is enough, because the median of a
 long column is known better. That finds dead columns where the sky is so faint that 0 lies
 only 4 sky RMS below it, as in the u band. A star arm or a trail along the columns is at
 least as wide as the seeing, so its edges are not that sharp. The image must be divided by its flat, as everywhere
@@ -143,23 +144,28 @@ that is wrong once the sky has been subtracted.
 A star whose light falls on hardly more than one pixel is as sharp as a cosmic ray, so the
 PSF gate needs the width of the stars. It is measured on the image, on the bright peaks that
 have light on all four sides. The measurement needs 20 such peaks above 100 sky RMS, or above
-50 where the brighter ones are too few, and takes the 75th percentile of their sharpness. It
-does not take the sharpest, because some of them are cosmic rays on galaxies, which are sharper
-than any star. On 24 MegaCam CCDs the width agrees with that of the Gaia stars to 1 to 8%. The
+50 where the brighter ones are too few. On 24 MegaCam CCDs the width agrees with that of the Gaia stars to 1 to 8%. The
 gate uses this width, or the one from the header (`SEEING` and a pixel scale) if that is
 smaller. `psf_fwhm_guess` counts only where neither is known.
 
-Stars of 2 pixels FWHM or more are safe from L.A.Cosmic itself. There `objlim` is multiplied by
-`objlim_resolved`, because at its full value most hits on galaxies pass for structure of the
-galaxy.
+The sharpest of these peaks are the stars, or cosmic rays on galaxies, which are sharper than any
+star. Two percentiles of the sharpness tell which, the 75th and the 90th:
 
-Below 2 pixels FWHM the stars are undersampled, and the sharpness of each depends on where in
-its pixel it is centered. The measurement then uses the 90th percentile, and only where stars
-outnumber cosmic rays. The gate also allows for the noise of the pixels there, and applies to
-the second pass. A real hit as faint and as wide as a star is then lost.
+- Where both give the same width within 7%, and it is 2 pixels or more, it is the width of the
+  stars: galaxies and cosmic rays have no common width.
+- Otherwise, where these peaks are at least half of all bright ones, the 90th percentile gives the width.
+- Otherwise the 75th percentile gives it, if it is 2.355 pixels or more.
 
-Where the width cannot be measured, because stars are few, or undersampled and outnumbered by
-cosmic rays, each peak above 30 sky RMS is judged by itself. It counts as a star when there is
+In the first case, and from 2.355 pixels FWHM (a Gaussian sigma of 1 pixel) in the others, L.A.Cosmic
+itself does not take the stars for cosmic rays. There `objlim` is multiplied by `objlim_resolved`,
+because at its full value most hits on galaxies pass for structure of the galaxy.
+
+Narrower stars are undersampled, and the sharpness of each depends on where in its pixel it is
+centered. The gate then also allows for the noise of the pixels, and applies to the second pass.
+A real hit as faint and as wide as a star is then lost.
+
+Where no width can be measured, because stars are few, or undersampled and outnumbered by
+cosmic rays or galaxies, each peak above 30 sky RMS is judged by itself. It counts as a star when there is
 light on all four sides of its 5x5 pixels, and each of its 3x3 pixels rises above the faintest
 of the 5x5 by at least 5% of what the peak does. A cosmic ray on a compact galaxy passes this
 test too, because the galaxy gives it that light. On two Hubble ACS exposures the rule lets

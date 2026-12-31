@@ -356,6 +356,8 @@ def detect_blanked_pixels(sci_data, config, exclude=None):
 _COLUMN_BLOCKS = ((64, 1.0), (512, 0.25))
 _COLUMN_STEP = 4  # on every 4th row, whose median is exact enough
 _COLUMN_SKY = 12  # and against the columns up to this many pixels away
+# One column, or two side by side: both above or below the sky, or the charge that one lacks in the other.
+_COLUMN_SIGNS = ((1,), (-1,), (1, 1), (-1, -1), (1, -1), (-1, 1))
 
 
 def detect_bad_columns(data_sub, bkg_rms_map, masked, config):
@@ -364,7 +366,7 @@ def detect_bad_columns(data_sub, bkg_rms_map, masked, config):
     A column can hold twice the sky over thousands of rows, with ordinary neighbours
     (MegaCam 2501491p). Light cannot do that: a star arm or a trail along
     the columns is as wide as the seeing at least, so that the pixels beside its edge
-    hold a good part of its brightness.
+    hold a good part of its brightness. In a pair, one can hold the charge that the other lacks.
 
     ``data_sub`` is the image without its sky and ``masked`` what earlier stages have
     found. ``sigma`` of ``bad_columns`` is the least offset, in sky RMS; 0 disables.
@@ -405,14 +407,13 @@ def _columns_off_the_sky(data_sub, bkg_rms_map, masked, block_rows, sigma):
     # A masked neighbour does not speak for light.
     offset = np.pad(np.nan_to_num(level - sky), ((0, 0), (1, 1)))
     found = np.zeros(level.shape, dtype=bool)
-    for sign in (1, -1):
-        height = sign * offset
-        for width in (1, 2):
-            inside = np.min([height[:, 1 + i : n_columns + 2 - width + i] for i in range(width)], axis=0)
-            beside = np.maximum(np.abs(offset[:, : n_columns + 1 - width]), np.abs(offset[:, 1 + width :]))
-            sharp = (inside > sigma) & (beside < 0.1 * inside + slack)
-            for i in range(width):
-                found[:, i : n_columns + 1 - width + i] |= sharp
+    for signs in _COLUMN_SIGNS:
+        width = len(signs)
+        inside = np.min([sign * offset[:, 1 + i : n_columns + 2 - width + i] for i, sign in enumerate(signs)], axis=0)
+        beside = np.maximum(np.abs(offset[:, : n_columns + 1 - width]), np.abs(offset[:, 1 + width :]))
+        sharp = (inside > sigma) & (beside < 0.1 * inside + slack)
+        for i in range(width):
+            found[:, i : n_columns + 1 - width + i] |= sharp
     for column in np.flatnonzero(np.any(found[1:] & found[:-1], axis=0)):
         runs, n_runs = label(found[:, column])
         for run in range(1, n_runs + 1):

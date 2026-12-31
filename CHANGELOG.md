@@ -2,8 +2,17 @@
 
 ## Unreleased
 
-This version changes the `CR` masks where the stars are 2 pixels FWHM or wider. Reported by Cail Daley, who also wrote
-the first part of the fix (#88): 552 bright galaxies were missing from 995 survey tiles.
+More cosmic rays on galaxies are flagged, faint bad columns too, and fewer false trails. Cail Daley reported the cosmic
+rays and wrote the first part of the fix (#88): 552 bright galaxies were missing from 995 survey tiles.
+
+Real hits from dark frames, laid on galaxies of 24 random MegaCam CCDs, are flagged in 85% of the cases, up from 31%.
+Of those above 30 times the noise 98% are flagged, up from 43%. On the nine sharpest exposures it is 75%, up from 27%.
+As many Gaia stars lose core pixels as before (1 of 1,493). Where repeated exposures tell which pixels were hit, 95.8%
+of them are flagged, up from 94.4%.
+
+On 284 random MegaCam CCDs all 30 trail pieces brighter than 5 times the noise are found, as before, and `STREAK` holds
+28,000 wrong pixels instead of 175,000. The masks of 12 images of Hubble, HAWK-I and Gemini
+GMOS do not change.
 
 ### Fixed
 
@@ -11,22 +20,28 @@ the first part of the fix (#88): 552 bright galaxies were missing from 995 surve
   each bright peak was judged by itself, and one with light on all four sides counted as a star. A galaxy gives a
   cosmic ray that light. The FWHM was measured only where bright stars outnumber cosmic rays, and on nine of ten short
   MegaCam exposures far from the Milky Way they do not. Now 20 bright peaks with light on all four sides are enough,
-  unless the stars are undersampled. The FWHM comes from the 75th percentile of their sharpness instead of the 90th,
-  because cosmic rays on galaxies are the sharpest of these peaks. Where peaks above 100 sky RMS are few, those above 50
-  count (#88).
+  unless the stars are undersampled. Peaks above 50 sky RMS count where those above 100 are few (#88).
+- The FWHM comes from the sharpest quarter of these peaks instead of the sharpest tenth, which can be cosmic rays, except
+  where stars prevail (#88).
+- Stars of 2.0 to 2.4 pixels FWHM no longer count as undersampled where the peaks agree on that width.
 - The gate that keeps stars out of `CR` uses the FWHM measured on the image. It used `psf_fwhm_guess` where that was
   smaller, and with stars 4 pixels wide a guess of 3 let many hits on galaxies go.
-- Stars count as undersampled below 2.0 pixels FWHM, not 2.4.
+- A bad column that is at least 1,024 rows long is flagged from a quarter of `bad_columns.sigma` on. Dead columns, which
+  hold 0, passed for good pixels in the u band, where 0 is only 4 times the noise below the sky.
+- A dark column beside a bright one is `BAD`. In MegaCam 2785842p two such pairs of 3,400 and 4,600 rows, 65 times the
+  noise below the sky and 33 above it, were partly `CR` and partly unflagged.
+- A line along a side of the chip is dropped up to twice `edge_band` from it, if it keeps its distance to the side. In
+  the u band the response of a CCD ripples there.
 
-Real hits from dark frames, laid on galaxies of 24 random MegaCam CCDs, are flagged in 85% of the cases, up from 31%.
-Of those above 30 times the noise 98% are flagged, up from 43%. On the sharpest exposures it is 75%, up from 27%. As
-many Gaia stars lose core pixels as before (1 of 1,493). Known from repeated exposures, 95.8% of the pixels of natural
-hits are flagged, up from 94.4%. The masks of ZTF and Hubble frames do not change.
+### Performance
+
+- A CCD takes about 5% less time, and a fifth less where the search for faint trails has much to do. The masks are the
+  same: that search compares distances in integers, and holes in the image are filled with plain sums.
 
 ### Added
 
-- `cosmic_ray.objlim_resolved` (0.5) multiplies `objlim` where the stars of the image are measured to be 2 pixels FWHM or
-  wider. Set it to 1 to keep the old limit.
+- `cosmic_ray.objlim_resolved` (0.5) multiplies `objlim` where the stars of the image are measured not to be
+  undersampled. Set it to 1 to keep the old limit.
 - `benchmarks/dark_hits.py` scores the cosmic-ray search on hits that no finder chose, and a small sample of real hits,
   stars and galaxies is part of the tests.
 
