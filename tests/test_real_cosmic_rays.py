@@ -47,11 +47,11 @@ class TestRealCosmicRays(unittest.TestCase):
         return light
 
     def _found_on_galaxies(self, config=None):
-        """The share of the hits on galaxies that are flagged, ten on each frame, each 30 times the noise there."""
+        """The share of the hits on galaxies that are flagged, five on each frame, each 30 times the noise there."""
         found = []
         rng = np.random.default_rng(4)
-        for turn in range(12):
-            places = self.galaxies[turn % 3 :: 3] + rng.integers(-2, 3, 2)
+        for turn in range(24):
+            places = self.galaxies[turn % 6 :: 6] + rng.integers(-2, 3, 2)
             light = np.maximum(self.light[tuple(places.T)], 0)
             limits = 30 * np.sqrt(self.noise**2 + light / self.gain)
             hits = [next(hit for hit in rng.permutation(self.bright) if hit.max() > limit) for limit in limits]
@@ -76,7 +76,7 @@ class TestRealCosmicRays(unittest.TestCase):
         frame = self._lay(rng.permutation(corners), self.hits)
         sky, noise = np.zeros_like(frame), np.full_like(frame, self.noise)
         measured = [
-            _fwhm_from_stars(*_bright_peaks(light, sky, noise, np.zeros(frame.shape, dtype=bool)))
+            _fwhm_from_stars(*_bright_peaks(light, sky, noise, np.zeros(frame.shape, dtype=bool)))[0]
             for light in (self.light, frame)
         ]
         self.assertAlmostEqual(measured[1], measured[0], delta=0.05 * measured[0])

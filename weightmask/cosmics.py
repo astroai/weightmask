@@ -77,8 +77,10 @@ def _get_psf_peakiness(fwhm):
 # sides, and, where stars are undersampled, the least share of them that must. Cosmic rays rarely have that light.
 # Fainter peaks are used only where the brighter ones are too few.
 _BRIGHT_PEAK_SIGMA, _MIN_STARS, _MIN_STAR_SHARE = (100.0, 50.0), 20, 0.5
-# Below this FWHM in pixels a star can be as sharp as a cosmic ray, and noise tips the balance.
-_UNDERSAMPLED_FWHM = 2.0
+# Below this FWHM in pixels (sigma 1) a star can be as sharp as a cosmic ray, and noise tips the balance. Where the
+# sharpest tenth and the sharpest quarter of the peaks give the same FWHM within this share, they are all stars, and
+# stars are safe down to the smaller limit.
+_UNDERSAMPLED_FWHM, _UNDERSAMPLED_FWHM_OF_STARS_ALONE, _SAME_WIDTH = 2.355, 2.0, 0.93
 # A peak above this SNR is a star when all of its 3x3 pixels have this share of its light or more.
 _STAR_CORE_SIGMA, _STAR_CORE_SHARE = 30.0, 0.05
 
@@ -115,11 +117,13 @@ def _bright_peaks(sci_data, sky_map, bkg_rms_map, existing_mask):
 
 
 def _fwhm_from_stars(_where, snr, stamps, lit):
-    """FWHM in pixels of a Gaussian as sharp as the image's bright stars, or None if it cannot be measured.
+    """FWHM in pixels of a Gaussian as sharp as the image's bright stars and whether they are resolved, or None.
 
-    The bright peaks with light on all four sides are stars, and some cosmic rays on galaxies, which are sharper than
-    any star. The 75th percentile of the sharpness leaves those out. The sharpness of an undersampled star depends on
-    where in its pixel it is centered; there the 90th percentile counts, and stars must outnumber cosmic rays.
+    The bright peaks with light on all four sides are stars, galaxies, and cosmic rays on galaxies, which are sharper
+    than any star. Where the sharpest are all alike they are stars, and the 75th percentile of the sharpness counts.
+    Otherwise the sharpest are stars among wider galaxies where such peaks outnumber cosmic rays, and the 90th
+    percentile counts, or they are cosmic rays, and the 75th leaves those out. An undersampled star is as sharp as a
+    cosmic ray, so nothing can be said then.
     """
     for least_snr in _BRIGHT_PEAK_SIGMA:
         bright = snr > least_snr
@@ -131,10 +135,12 @@ def _fwhm_from_stars(_where, snr, stamps, lit):
     peakiness = np.percentile(stars[:, 2, 2] / stars[:, 1:4, 1:4].sum(axis=(1, 2)), (75, 90))
     # The inverse of _get_psf_peakiness.
     neighbour = np.clip((peakiness**-0.5 - 1) / 2, 1e-9, 0.999)
-    quarter, tenth = 2.355 * np.sqrt(-0.5 / np.log(neighbour))
-    if quarter >= _UNDERSAMPLED_FWHM:
-        return float(quarter)
-    return float(tenth) if len(stars) >= _MIN_STAR_SHARE * np.count_nonzero(bright) else None
+    quarter, tenth = (float(width) for width in 2.355 * np.sqrt(-0.5 / np.log(neighbour)))
+    if tenth > _SAME_WIDTH * quarter and quarter >= _UNDERSAMPLED_FWHM_OF_STARS_ALONE:
+        return quarter, True
+    if len(stars) >= _MIN_STAR_SHARE * np.count_nonzero(bright):
+        return tenth, tenth >= _UNDERSAMPLED_FWHM
+    return (quarter, True) if quarter >= _UNDERSAMPLED_FWHM else None
 
 
 def _star_like(where, _snr, stamps, lit):
@@ -244,7 +250,9 @@ def _fwhm_from_header(header, default):
     return seeing_f / pix_f
 
 
-def _apply_psf_protection(crmask, sci_data, fwhm_guess, gain, read_noise, bkg_rms_map, sky_map=None, header=None):
+def _apply_psf_protection(
+    crmask, sci_data, fwhm_guess, gain, read_noise, bkg_rms_map, sky_map=None, header=None, undersampled=None
+):
     """Unflag pixels whose 3x3 peakiness looks like a star core rather than a CR."""
     psf_fwhm = _fwhm_from_header(header, fwhm_guess)
     print(f"    Applying PSF-aware protection (FWHM: {psf_fwhm:.1f} pix)")
@@ -295,7 +303,7 @@ def _apply_psf_protection(crmask, sci_data, fwhm_guess, gain, read_noise, bkg_rm
         valid_rms = rms_valid_mask(rms_at)
         usable_rms = np.maximum(np.where(valid_rms, rms_at, 1.0), 1e-6)
         snr = np.where(valid_rms, center_val / usable_rms, 0.0)
-        if psf_fwhm < _UNDERSAMPLED_FWHM:
+        if psf_fwhm < _UNDERSAMPLED_FWHM if undersampled is None else undersampled:
             # Two standard deviations of the peakiness of a star at the limit.
             noise = 2.0 * np.sqrt((1 - cr_thresh) ** 2 + 8 * cr_thresh**2)
             cr_thresh = cr_thresh * (1.0 + noise / np.maximum(snr, 5.0))
@@ -819,7 +827,7 @@ def detect_cosmic_rays(
         )
         return np.ascontiguousarray(crmask_out, dtype=bool) & ~star_cores
 
-    psf_fwhm = _fwhm_from_header(header, None)
+    psf_fwhm, resolved = _fwhm_from_header(header, None), False
     star_cores = np.zeros(sci_data.shape, dtype=bool)
     if cfg["psf_aware"] and sky_map is not None and bkg_rms_map is not None:
         peaks = _bright_peaks(sci_data, sky_map, bkg_rms_map, existing_mask)
@@ -828,14 +836,18 @@ def detect_cosmic_rays(
             star_cores[_star_like(*peaks)] = True
             star_cores = binary_dilation(star_cores, _TOUCHING)
         else:
-            psf_fwhm = measured if psf_fwhm is None else min(psf_fwhm, measured)
-            if measured >= _UNDERSAMPLED_FWHM:
-                objlim *= cfg["objlim_resolved"]
+            width, resolved = measured
+            psf_fwhm = width if psf_fwhm is None else min(psf_fwhm, width)
     if psf_fwhm is None:
         psf_fwhm = float(cfg["psf_fwhm_guess"])
+    if resolved:
+        objlim *= cfg["objlim_resolved"]
+    undersampled = not resolved and psf_fwhm < _UNDERSAMPLED_FWHM
 
     def without_stars(mask):
-        return _apply_psf_protection(mask, sci_data, psf_fwhm, gain, read_noise, bkg_rms_map, sky_map)
+        return _apply_psf_protection(
+            mask, sci_data, psf_fwhm, gain, read_noise, bkg_rms_map, sky_map, undersampled=undersampled
+        )
 
     crmask = np.zeros(sci_data.shape, dtype=bool)
     if primary_niter > 0:
@@ -911,7 +923,7 @@ def detect_cosmic_rays(
                         objlim * faint_cfg["objlim_boost"],
                         faint_cfg["niter"],
                     )
-                if cfg["psf_aware"] and psf_fwhm < _UNDERSAMPLED_FWHM:
+                if cfg["psf_aware"] and undersampled:
                     faint_raw = without_stars(faint_raw)
                 faint_kept = _filter_faint_components(faint_raw, sci_data, bkg_rms_map, faint_cfg, sky_map=sky_map)
         except Exception as exc:

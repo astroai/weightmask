@@ -161,20 +161,41 @@ class TestCosmics(unittest.TestCase):
         self.assertGreater(np.mean(mask[rows, cols]), 0.9)
         self.assertLess(np.count_nonzero(mask & (light > 100.0)), 10)
 
+    def _measure(self, frame, sky, rms):
+        return _fwhm_from_stars(*_bright_peaks(frame, sky, rms, np.zeros(frame.shape, dtype=bool)))
+
     def test_the_sharpness_of_the_stars_is_measured_unless_cosmic_rays_outnumber_undersampled_ones(self):
-        for fwhm, among_cosmic_rays in ((1.7, None), (3.5, 3.5)):
+        for fwhm, resolved in ((1.7, False), (3.5, True)):
             frame, sky, rms, light = self._sharp_stars(fwhm=fwhm)
-            free = np.zeros(frame.shape, dtype=bool)
-            self.assertAlmostEqual(_fwhm_from_stars(*_bright_peaks(frame, sky, rms, free)), fwhm, delta=0.1 * fwhm)
-            self.assertIsNone(_fwhm_from_stars(*_bright_peaks(sky, sky, rms, free)))
+            measured = self._measure(frame, sky, rms)
+            self.assertAlmostEqual(measured[0], fwhm, delta=0.1 * fwhm)
+            self.assertEqual(measured[1], resolved)
+            self.assertIsNone(self._measure(sky, sky, rms))
             rows, cols = np.nonzero(light < 1.0)
             chosen = np.random.default_rng(6).permutation(rows.size)[:1500]
             frame[rows[chosen], cols[chosen]] += 5000.0
-            measured = _fwhm_from_stars(*_bright_peaks(frame, sky, rms, free))
-            if among_cosmic_rays is None:
-                self.assertIsNone(measured)
+            measured = self._measure(frame, sky, rms)
+            if resolved:
+                self.assertAlmostEqual(measured[0], fwhm, delta=0.15 * fwhm)
             else:
-                self.assertAlmostEqual(measured, among_cosmic_rays, delta=0.15 * among_cosmic_rays)
+                self.assertIsNone(measured)
+
+    def test_sharp_stars_among_more_galaxies_are_not_taken_for_resolved_ones(self):
+        # The sharpest tenth of the peaks are the stars there, and the sharpest quarter is as wide as the galaxies.
+        frame, sky, rms, light = self._sharp_stars(fwhm=1.7, number=100)
+        galaxies = self._sharp_stars(fwhm=4.0, number=300)[3]
+        rng = np.random.default_rng(9)
+        frame = (sky + light + galaxies + rng.normal(0.0, np.sqrt((light + galaxies + 1000.0) / 1.6))).astype(
+            np.float32
+        )
+
+        width, resolved = self._measure(frame, sky, rms)
+
+        self.assertFalse(resolved)
+        self.assertLess(width, 2.355)
+        stars = (light == maximum_filter(light, 3)) & (light > 2000.0) & (galaxies < 100.0)
+        self.assertGreater(np.count_nonzero(stars), 10)
+        self.assertLess(np.mean(self._detect(frame, sky, rms)[stars]), 0.1)
 
     def test_a_cosmic_ray_on_a_galaxy_is_flagged_where_cosmic_rays_outnumber_the_stars(self):
         frame, sky, rms, light = self._sharp_stars(fwhm=3.5, number=100)
@@ -218,7 +239,7 @@ class TestCosmics(unittest.TestCase):
         _where, snr, _stamps, lit = peaks = _bright_peaks(dim, sky, rms, free)
         self.assertLess(np.count_nonzero(lit & (snr > 100)), 20)
         self.assertGreater(np.count_nonzero(lit & (snr > 50)), 20)
-        self.assertAlmostEqual(_fwhm_from_stars(*peaks), 3.5, delta=0.35)
+        self.assertAlmostEqual(_fwhm_from_stars(*peaks)[0], 3.5, delta=0.35)
 
     def test_the_lower_limit_for_resolved_stars_leaves_undersampled_ones_alone(self):
         for fwhm, same in ((1.7, True), (3.5, False)):
