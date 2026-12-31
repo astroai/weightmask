@@ -233,8 +233,8 @@ within a few degrees along a spike and through its star: unless it is bright
 compared with the spike it is lost (in simulations, at 8 sigma but not at 20).
 
 `mask_params.edge_band` drops a long line that stays within 32 pixels of a side of the
-chip, where the response of the CCD ripples. A trail that leaves the frame crosses that
-band and is kept.
+chip, where the response of the CCD ripples, or within 64 pixels if it keeps its distance to
+the side. A trail that leaves the frame crosses that band and is kept.
 
 `max_premasked_fraction` drops a
 line lying mostly inside the mask the earlier stages already

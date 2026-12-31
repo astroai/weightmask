@@ -10,27 +10,37 @@ it up next.
 - 0.4.0 (24 December 2026) came out of a full audit of accuracy and speed: #82, #83,
   #84 and #85. 0.4.1 holds #86 (faster cosmic-ray search, by Cail Daley) and #87
   (faults on unusual input and on shared machines). `CHANGELOG.md` has the details.
-- No work in progress is left uncommitted. No issue is open, and one pull request is: #88.
+- No issue is open, and two pull requests are: #88 and #89. Nothing else is in progress.
 
-## Do this first: #88
+## Do this first: #89, which includes #88
 
 [#88](https://github.com/astroai/weightmask/pull/88), by Cail Daley, reports that since
-0.4.0 a cosmic ray on a compact galaxy is often taken for a star and not flagged. In
-their survey 552 bright galaxies went missing from 995 tiles. By their count 0.4.1
-flags 3 of 22 such cosmic rays, and the pull request flags 19 of 22.
+0.4.0 a cosmic ray on a compact galaxy is often taken for a star and not flagged. That is
+right: of 618 real hits laid on galaxies of 24 random MegaCam CCDs, 0.4.1 flags 31%, and
+#88 flags 66%. Alone, #88 takes undersampled stars for cosmic rays where galaxies
+outnumber them.
 
-**Nobody has reviewed or reproduced it here yet.** What to know before starting:
+[#89](https://github.com/astroai/weightmask/pull/89) holds the commits of #88 and flags
+85%. It also flags long faint bad columns, drops ripples along the side of a chip, and
+takes 5 to 20% less time. The changelog has the figures. A merge commit of #89 merges #88 too.
 
-- The cause they name is `_star_like` in `weightmask/cosmics.py`. It came in with 0.4.0
-  to keep the cores of sharp stars, and runs where the width of the stars cannot be
-  measured. Their change measures that width on more CCDs (`_fwhm_from_stars`).
-- They call it a starting point and possibly not the right fix. CCDs with
-  undersampled stars keep the fault.
-- It changes masks, so the comparison with 0.4.1 needs the exposures in
-  [releasing.md](releasing.md) and the cameras where `_star_like` was needed: ZTF in a
-  crowded field, Hubble ACS and WFC3/IR, and a Pan-STARRS stack. A stack and a WFC3/IR
-  `_flt` hold no cosmic rays, so every flagged pixel there is false.
-- The branch is on their fork, applies cleanly to `main`, and its CI passed.
+Left to do, in this order:
+
+1. Merge #89, or #88 first and then #89.
+2. Before a release, compare whole exposures and mosaics with 0.4.1, as in
+   [releasing.md](releasing.md). So far single CCDs were compared: about 400 of MegaCam,
+   and 20 images of other cameras or raw frames.
+
+What the tests showed and #89 does not solve:
+
+- Where undersampled stars are outnumbered by cosmic rays, their width cannot be measured
+  and `_star_like` still judges each peak by itself.
+- Of labelled trail pieces, all 30 above 5 sky RMS are found, 24 of 40 between 0.6 and 5,
+  and none of 109 fainter ones.
+- Two exposures through the gri filter keep a false trail on CCD 36, and `2496187p` one on
+  the edge of a halo, on CCD 26.
+
+How to repeat the tests: `benchmarks/dark_hits.py` for cosmic rays, which downloads its own data.
 
 ## How to test and release
 
@@ -58,8 +68,9 @@ and passed about 20 reruns and all CI runs.
 
 - A trail within a few degrees of a diffraction spike and through its star is dropped
   with the spike.
-- A line within 32 pixels of a chip's side and longer than 128 pixels, and a trail
-  shorter than about 350 pixels across a corner, are not flagged.
+- A line within 32 pixels of a chip's side and longer than 128 pixels, a line parallel
+  to the side within 64 pixels of it, and a trail shorter than about 350 pixels across a
+  corner, are not flagged.
 - Trails near 1 sky RMS, and trails of about 500 pixels below about 6 sigma, are missed.
 - Raw frames without `DATASEC` can get STREAK along the overscan. Detrend first.
 
