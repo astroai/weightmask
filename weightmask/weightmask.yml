@@ -29,7 +29,8 @@ no_data:
 
 bad_columns:
   sigma: 5.0                    # sky RMS; one or two columns that stand this far above or below the
-                                # sky over 128 rows or more, too sharply for light, are BAD; 0 disables
+                                # sky over 128 rows or more, or a quarter as far over 1024 rows,
+                                # too sharply for light, are BAD; 0 disables
 
 saturation:
   keyword: ["SATURATE", "SATUR", "SATURAT"]  # header advisory (first present); used if the clump fails the guard
@@ -69,11 +70,13 @@ cosmic_ray:
   sigclip: 8.5                   # historical shipped value; fixed dimensionless L.A.Cosmic significance
   objlim: 5.0                    # contrast vs neighboring objects (stellar-core veto); higher
                                  # also drops hits whose charge spread into the next pixels
+  objlim_resolved: 0.5           # multiply objlim where the image's own stars are not undersampled
+                                 # (about 2 pixels FWHM): they are safe then, and more hits on galaxies are found
   niter: 2                       # astroscrappy iterations
   dynamic_objlim: true           # raise objlim with the fraction of the frame already masked
   psf_aware: true                # extra peakiness gate so stars are not taken as CRs
-  psf_fwhm_guess: 3.0            # pixels; FWHM used by that gate without SEEING in the header;
-                                 # sharper stars are measured on the image
+  psf_fwhm_guess: 3.0            # pixels; FWHM used by that gate where the header has no SEEING
+                                 # and the image too few bright stars to measure it
   dilate_cr: false               # extra morphological grow of CR (usually off)
   dilation_radius: 0             # pixels; used only if dilate_cr
   max_component_area: 12         # drop CR islands larger than this (likely stars/bleed), unless
@@ -171,7 +174,8 @@ streak_masking:
                                  # new finding. Unconfirmed linear features sit at 0.02 on
                                  # MegaCam; saturated-star bleed at 0.45.
     edge_band: 32                # pixels; drop a line that runs inside this band along a side of
-                                 # the chip, where the response of the CCD ripples; 0 disables
+                                 # the chip, where the response of the CCD ripples, or parallel to
+                                 # the side up to twice as far from it; 0 disables
     # OPTIONAL brightness veto. Set to null to disable it entirely.
     #
     # Drop a line whose p90 exceeds this many background RMS, unless it is as bright at

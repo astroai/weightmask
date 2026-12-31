@@ -18,7 +18,7 @@ from astroscrappy.astroscrappy import (
 from astroscrappy.astroscrappy import (
     median as _as_median,
 )
-from scipy.ndimage import binary_dilation, binary_erosion, find_objects, maximum_filter, uniform_filter
+from scipy.ndimage import binary_dilation, binary_erosion, find_objects, maximum_filter
 from scipy.ndimage import label as ndi_label
 from skimage.measure import label, regionprops
 from skimage.morphology import dilation, disk
@@ -73,11 +73,14 @@ def _get_psf_peakiness(fwhm):
     return (kernel / kernel.sum())[1, 1]
 
 
-# The bright peaks that show how sharp the stars are: their least SNR, how many stars there must be among
-# them, and the least share of stars. More cosmic rays than stars would spoil the measurement.
-_BRIGHT_PEAK_SIGMA, _MIN_STARS, _MIN_STAR_SHARE = 100.0, 20, 0.5
-# Below this FWHM in pixels (sigma 1) a star can be as sharp as a cosmic ray, and noise tips the balance.
-_UNDERSAMPLED_FWHM = 2.355
+# The bright peaks that show how sharp the stars are: their least SNR, how many of them must have light on all four
+# sides, and, where stars are undersampled, the least share of them that must. Cosmic rays rarely have that light.
+# Fainter peaks are used only where the brighter ones are too few.
+_BRIGHT_PEAK_SIGMA, _MIN_STARS, _MIN_STAR_SHARE = (100.0, 50.0), 20, 0.5
+# Below this FWHM in pixels (sigma 1) a star can be as sharp as a cosmic ray, and noise tips the balance. Where the
+# sharpest tenth and the sharpest quarter of the peaks give the same FWHM within this share, they are all stars, and
+# stars are safe down to the smaller limit.
+_UNDERSAMPLED_FWHM, _UNDERSAMPLED_FWHM_OF_STARS_ALONE, _SAME_WIDTH = 2.355, 2.0, 0.93
 # A peak above this SNR is a star when all of its 3x3 pixels have this share of its light or more.
 _STAR_CORE_SIGMA, _STAR_CORE_SHARE = 30.0, 0.05
 
@@ -114,15 +117,30 @@ def _bright_peaks(sci_data, sky_map, bkg_rms_map, existing_mask):
 
 
 def _fwhm_from_stars(_where, snr, stamps, lit):
-    """FWHM in pixels of a Gaussian as peaked as the sharpest tenth of the image's stars, or None if they are few."""
-    bright = snr > _BRIGHT_PEAK_SIGMA
-    stars = stamps[bright & lit]
-    if len(stars) < max(_MIN_STARS, _MIN_STAR_SHARE * np.count_nonzero(bright)):
+    """FWHM in pixels of a Gaussian as sharp as the image's bright stars and whether they are resolved, or None.
+
+    The bright peaks with light on all four sides are stars, galaxies, and cosmic rays on galaxies, which are sharper
+    than any star. Where the sharpest are all alike they are stars, and the 75th percentile of the sharpness counts.
+    Otherwise the sharpest are stars among wider galaxies where such peaks outnumber cosmic rays, and the 90th
+    percentile counts, or they are cosmic rays, and the 75th leaves those out. An undersampled star is as sharp as a
+    cosmic ray, so nothing can be said then.
+    """
+    for least_snr in _BRIGHT_PEAK_SIGMA:
+        bright = snr > least_snr
+        stars = stamps[bright & lit]
+        if len(stars) >= _MIN_STARS:
+            break
+    else:
         return None
-    peakiness = np.percentile(stars[:, 2, 2] / stars[:, 1:4, 1:4].sum(axis=(1, 2)), 90)
+    peakiness = np.percentile(stars[:, 2, 2] / stars[:, 1:4, 1:4].sum(axis=(1, 2)), (75, 90))
     # The inverse of _get_psf_peakiness.
     neighbour = np.clip((peakiness**-0.5 - 1) / 2, 1e-9, 0.999)
-    return 2.355 * float(np.sqrt(-0.5 / np.log(neighbour)))
+    quarter, tenth = (float(width) for width in 2.355 * np.sqrt(-0.5 / np.log(neighbour)))
+    if tenth > _SAME_WIDTH * quarter and quarter >= _UNDERSAMPLED_FWHM_OF_STARS_ALONE:
+        return quarter, True
+    if len(stars) >= _MIN_STAR_SHARE * np.count_nonzero(bright):
+        return tenth, tenth >= _UNDERSAMPLED_FWHM
+    return (quarter, True) if quarter >= _UNDERSAMPLED_FWHM else None
 
 
 def _star_like(where, _snr, stamps, lit):
@@ -164,6 +182,19 @@ def _coarse_boxes(mask, bin_size=16):
     return boxes
 
 
+def _box_sums(image, size):
+    """Sums of ``image`` over the ``size`` by ``size`` pixels around each pixel, mirrored at the borders."""
+    padded = np.pad(image, size // 2, mode="symmetric")
+    height, width = image.shape
+    rows = padded[:height].copy()
+    for k in range(1, size):
+        rows += padded[k : k + height]
+    sums = rows[:, :width].copy()
+    for k in range(1, size):
+        sums += rows[:, k : k + width]
+    return sums
+
+
 def _fill_holes(sci_data, sky_map, bkg_rms_map):
     """``sci_data`` with the mean of the nearest good pixels where it is not finite or far below the sky.
 
@@ -181,8 +212,8 @@ def _fill_holes(sci_data, sky_map, bkg_rms_map):
     ny, nx = sci_data.shape
     filled = np.where(good, sci_data, sky_map).astype(np.float32)
 
-    # Run uniform_filter only on padded bounding boxes around holes
-    # (clamped to image boundaries so mode='reflect' matches the full-frame filter).
+    # Take the means only in padded boxes around the holes
+    # (clamped to the image, whose borders are mirrored).
     pad = 2
     for by0, by1, bx0, bx1 in _coarse_boxes(left, bin_size=32):
         y0, y1 = max(0, by0 - pad), min(ny, by1 + pad)
@@ -191,15 +222,14 @@ def _fill_holes(sci_data, sky_map, bkg_rms_map):
         sub_left = np.zeros((y1 - y0, x1 - x0), dtype=np.bool_)
         sub_left[by0 - y0 : by1 - y0, bx0 - x0 : bx1 - x0] = left[by0:by1, bx0:bx1]
         sub_vals = np.where(sub_good, sci_data[y0:y1, x0:x1], 0.0).astype(np.float32)
-        sub_gf = sub_good.astype(np.float32)
         sub_fill = filled[y0:y1, x0:x1]
         for size in (3, 5):
             if not np.any(sub_left):
                 break
-            weight = uniform_filter(sub_gf, size)
-            near = sub_left & (weight > 0.5 / size**2)
+            count = _box_sums(sub_good.astype(np.float32), size)
+            near = sub_left & (count > 0.5)
             if np.any(near):
-                sub_fill[near] = uniform_filter(sub_vals, size)[near] / weight[near]
+                sub_fill[near] = _box_sums(sub_vals, size)[near] / count[near]
                 sub_left &= ~near
     return filled
 
@@ -220,19 +250,21 @@ def _adjust_dynamic_objlim(enabled, existing_mask, objlim):
 def _fwhm_from_header(header, default):
     """Pixels from SEEING (arcsec) and a pixel scale, else ``default``."""
     if header is None:
-        return float(default)
+        return default
     seeing = header.get("SEEING")
     pix = next((header.get(k) for k in ("PIXSCAL1", "PIXSCALE", "PIXSIZE") if header.get(k) is not None), None)
     try:
         seeing_f, pix_f = float(seeing), float(pix)
     except (TypeError, ValueError):
-        return float(default)
+        return default
     if not np.isfinite(seeing_f) or not np.isfinite(pix_f) or pix_f <= 0 or seeing_f <= 0:
-        return float(default)
+        return default
     return seeing_f / pix_f
 
 
-def _apply_psf_protection(crmask, sci_data, fwhm_guess, gain, read_noise, bkg_rms_map, sky_map=None, header=None):
+def _apply_psf_protection(
+    crmask, sci_data, fwhm_guess, gain, read_noise, bkg_rms_map, sky_map=None, header=None, undersampled=None
+):
     """Unflag pixels whose 3x3 peakiness looks like a star core rather than a CR."""
     psf_fwhm = _fwhm_from_header(header, fwhm_guess)
     print(f"    Applying PSF-aware protection (FWHM: {psf_fwhm:.1f} pix)")
@@ -283,7 +315,7 @@ def _apply_psf_protection(crmask, sci_data, fwhm_guess, gain, read_noise, bkg_rm
         valid_rms = rms_valid_mask(rms_at)
         usable_rms = np.maximum(np.where(valid_rms, rms_at, 1.0), 1e-6)
         snr = np.where(valid_rms, center_val / usable_rms, 0.0)
-        if psf_fwhm < _UNDERSAMPLED_FWHM:
+        if psf_fwhm < _UNDERSAMPLED_FWHM if undersampled is None else undersampled:
             # Two standard deviations of the peakiness of a star at the limit.
             noise = 2.0 * np.sqrt((1 - cr_thresh) ** 2 + 8 * cr_thresh**2)
             cr_thresh = cr_thresh * (1.0 + noise / np.maximum(snr, 5.0))
@@ -807,7 +839,7 @@ def detect_cosmic_rays(
         )
         return np.ascontiguousarray(crmask_out, dtype=bool) & ~star_cores
 
-    psf_fwhm = _fwhm_from_header(header, cfg["psf_fwhm_guess"])
+    psf_fwhm, resolved = _fwhm_from_header(header, None), False
     star_cores = np.zeros(sci_data.shape, dtype=bool)
     if cfg["psf_aware"] and sky_map is not None and bkg_rms_map is not None:
         peaks = _bright_peaks(sci_data, sky_map, bkg_rms_map, existing_mask)
@@ -816,10 +848,18 @@ def detect_cosmic_rays(
             star_cores[_star_like(*peaks)] = True
             star_cores = binary_dilation(star_cores, _TOUCHING)
         else:
-            psf_fwhm = min(psf_fwhm, measured)
+            width, resolved = measured
+            psf_fwhm = width if psf_fwhm is None else min(psf_fwhm, width)
+    if psf_fwhm is None:
+        psf_fwhm = float(cfg["psf_fwhm_guess"])
+    if resolved:
+        objlim *= cfg["objlim_resolved"]
+    undersampled = not resolved and psf_fwhm < _UNDERSAMPLED_FWHM
 
     def without_stars(mask):
-        return _apply_psf_protection(mask, sci_data, psf_fwhm, gain, read_noise, bkg_rms_map, sky_map)
+        return _apply_psf_protection(
+            mask, sci_data, psf_fwhm, gain, read_noise, bkg_rms_map, sky_map, undersampled=undersampled
+        )
 
     crmask = np.zeros(sci_data.shape, dtype=bool)
     if primary_niter > 0:
@@ -895,7 +935,7 @@ def detect_cosmic_rays(
                         objlim * faint_cfg["objlim_boost"],
                         faint_cfg["niter"],
                     )
-                if cfg["psf_aware"] and psf_fwhm < _UNDERSAMPLED_FWHM:
+                if cfg["psf_aware"] and undersampled:
                     faint_raw = without_stars(faint_raw)
                 faint_kept = _filter_faint_components(faint_raw, sci_data, bkg_rms_map, faint_cfg, sky_map=sky_map)
         except Exception as exc:

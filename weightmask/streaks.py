@@ -479,13 +479,19 @@ def _strip_is_spike(data_sub, bkg_rms_map, strip, flux, known, noise, dashed=Fal
     )
 
 
+# A line that comes closer to a side of the chip by less than this many pixels over its length is parallel to it.
+_PARALLEL_DRIFT = 4.0
+
+
 def _along_an_edge(rows, columns, existing_mask, shape, width):
     """True for a long line of pixels inside a band of ``width`` pixels at a side of the usable area.
 
     The response of a CCD ripples within some tens of pixels of its sides. On MegaCam
     2079618p HDU 23 the outer columns stand 0.6 sky RMS above the sky over the whole
-    chip, which averages into a clear line. A trail that leaves the frame crosses the
-    band, and is not in it. The band takes at most a sixteenth of a small image.
+    chip, which averages into a clear line. In the u band the ripples reach 60 pixels
+    inwards, so that a line that keeps its distance to the side is dropped up to twice
+    ``width`` from it. A trail that leaves the frame crosses the band, and is not in it.
+    The band takes at most a sixteenth of a small image.
     """
     if width <= 0 or not len(rows):
         return False
@@ -494,10 +500,14 @@ def _along_an_edge(rows, columns, existing_mask, shape, width):
         return False
     for across, along, axis in ((rows, columns, 0), (columns, rows, 1)):
         lines = np.flatnonzero(usable.any(axis=1 - axis))
-        band = min(width, lines.size // 16)
-        in_band = across.max() < lines[0] + band or across.min() > lines[-1] - band
-        if in_band and np.ptp(along) > 4 * width:
-            return True
+        length = np.ptp(along)
+        if length <= 4 * width:
+            continue
+        for reach in (width, 2 * width):
+            band = min(reach, lines.size // 16)
+            in_band = across.max() < lines[0] + band or across.min() > lines[-1] - band
+            if in_band and (reach == width or abs(np.polyfit(along, across, 1)[0]) * length < _PARALLEL_DRIFT):
+                return True
     return False
 
 
@@ -1080,31 +1090,52 @@ def _ransac_line(points, threshold, trials):
     """Boolean inliers of the best line through two of the integer ``points``, or ``None``.
 
     The draws and the choice (most inliers, then least scatter) are those of
-    ``skimage.measure.ransac``, but the trials are scored in batches, which takes
-    a crowded CCD from a minute to seconds. Distances compare exact integer cross
-    products, so the choice does not depend on the platform's rounding.
+    ``skimage.measure.ransac``. The distances are compared as exact integer cross
+    products, so the choice does not depend on the platform's rounding, and in the
+    narrowest type that holds them, which takes a crowded CCD from a minute to a second.
     """
     if trials < 1:
         return None
-    rng = np.random.default_rng(0)
-    pairs = np.array([rng.choice(len(points), 2, replace=False) for _ in range(trials)])
-    points = points.astype(np.float64)
-    start = points[pairs[:, 0]]
-    step = points[pairs[:, 1]] - start
-    normal = np.stack([-step[:, 1], step[:, 0]])
-    offset = np.sum(normal * start.T, axis=0)
+    # ``Generator.choice(len(points), 2, replace=False)`` for every trial, in one call: two draws, the
+    # second of which stands for the last point where it repeats the first, and one for their order.
+    last = len(points) - 1
+    draws = np.random.default_rng(0).integers(0, np.tile([last - 1, last, 1], trials), endpoint=True)
+    first, second, keep_order = draws.reshape(-1, 3).T
+    second = np.where(second == first, last, second)
+    first, second = np.where(keep_order, (first, second), (second, first))
+
+    points = points - points.min(axis=0)
+    height, width = (int(size) + 1 for size in points.max(axis=0))
+    start = points[first]
+    step = points[second] - start
+    offset = step[:, 0] * start[:, 1] - step[:, 1] * start[:, 0]
     limit = threshold * np.hypot(step[:, 0], step[:, 1])
 
-    def cross(chosen):
-        return points @ normal[:, chosen] - offset[chosen]
+    # ``abs(cross) < limit`` for integers is ``cross + most <= 2 * most``, read as unsigned.
+    most = np.minimum(np.ceil(limit) - 1, 2 * height * width).astype(np.int64)
+    signed, unsigned = (np.int32, np.uint32) if height * width < 2**28 else (np.int64, np.uint64)
+    y, x = points.T.astype(signed)
+    by_x, by_y = step.T.astype(signed)
+    shift = (most - offset).astype(signed)
+    double = (2 * most).astype(unsigned)
+    cross, other, near = np.empty_like(x), np.empty_like(x), np.empty(x.shape, dtype=bool)
+    counts = np.empty(trials, dtype=np.intp)
+    for k in range(trials):
+        np.multiply(x, by_x[k], out=cross)
+        np.multiply(y, by_y[k], out=other)
+        cross -= other
+        cross += shift[k]
+        np.less_equal(cross.view(unsigned), double[k], out=near)
+        counts[k] = np.count_nonzero(near)
 
-    batches = np.array_split(np.arange(trials), range(32, trials, 32))
-    counts = np.concatenate([np.count_nonzero(np.abs(cross(b)) < limit[b], axis=0) for b in batches])
+    def distances(k):
+        return (points[:, 1] * step[k, 0] - points[:, 0] * step[k, 1] - offset[k]).astype(np.float64)
+
     best = np.flatnonzero(counts == counts.max())
     if best.size > 1:
-        scatter = [np.sum(cross(k) ** 2) / np.sum(step[k] ** 2) for k in best]
+        scatter = [np.sum(distances(k) ** 2) / np.sum(step[k] ** 2) for k in best]
         best = best[[int(np.argmin(scatter))]]
-    return np.abs(cross(best[0])) < limit[best[0]]
+    return np.abs(distances(best[0])) < limit[best[0]]
 
 
 def _near_line_through(points, members, threshold):

@@ -390,6 +390,16 @@ class TestBadColumnsInTheImage(unittest.TestCase):
                         self.assertGreater(np.mean(found[rows, columns]), 0.98)
                         self.assertLess(np.count_nonzero(found[signal == 0]), 16)
 
+    def test_a_dark_column_beside_a_bright_one_is_found(self):
+        # The charge that one column lacks is in the next: MegaCam 2785842p, CCD 27, -65 and 33 sky RMS.
+        for levels in ((-65.0, 33.0), (33.0, -65.0), (-26.0, 6.0)):
+            with self.subTest(levels=levels):
+                signal = np.zeros(self.SHAPE)
+                signal[300:, 100:102] = levels
+                found = self._found(signal)
+                self.assertGreater(np.mean(found[300:, 100:102]), 0.98)
+                self.assertLess(np.count_nonzero(found[signal == 0]), 16)
+
     def test_columns_on_both_sides_of_a_blanked_one_are_found(self):
         signal, masked = np.zeros(self.SHAPE), np.zeros(self.SHAPE, dtype=bool)
         signal[:, 99:102] = 26.0
@@ -416,6 +426,35 @@ class TestBadColumnsInTheImage(unittest.TestCase):
         no_rms = np.full(self.SHAPE, np.inf, dtype=np.float32)
         self.assertFalse(np.any(detect_bad_columns(signal, no_rms, np.zeros(self.SHAPE, dtype=bool), {})))
         self.assertFalse(np.any(detect_bad_columns(np.ones((50, 50)), np.ones((50, 50)), np.zeros((50, 50), bool), {})))
+
+    def test_a_long_column_needs_less(self):
+        # A column of zeros is only 4 sky RMS deep where the sky is faint, as in the u band.
+        rows = 3000
+        rng = np.random.default_rng(3)
+        for level, columns, length, seen in (
+            (-4.0, slice(80, 81), 3000, True),
+            (1.6, slice(80, 82), 2200, True),
+            (4.0, slice(80, 81), 700, False),
+            (0.8, slice(80, 81), 3000, False),
+        ):
+            with self.subTest(level=level, length=length):
+                data = rng.normal(0.0, 1.0, (rows, 200)).astype(np.float32)
+                data[rows - length :, columns] += level
+                found = detect_bad_columns(data, np.ones_like(data), np.zeros(data.shape, dtype=bool), {})
+                self.assertEqual(np.mean(found[rows - length :, columns]) > 0.95, seen)
+                self.assertLess(np.count_nonzero(found[:, 90:]) + np.count_nonzero(found[:, :80]), 1)
+                self.assertLess(np.count_nonzero(found[: rows - length]), 100)
+
+    def test_a_faint_trail_along_the_columns_is_no_bad_column(self):
+        noise = np.random.default_rng(3).normal(0.0, 1.0, (3000, 200)).astype(np.float32)
+        for fwhm in (2.0, 3.0, 6.0):
+            for column in (80.0, 80.5):
+                for peak in (1.5, 4.0, 30.0):
+                    with self.subTest(fwhm=fwhm, column=column, peak=peak):
+                        data = noise + (peak * _gaussian_column((3000, 200), column, fwhm)).astype(np.float32)
+                        self.assertFalse(
+                            np.any(detect_bad_columns(data, np.ones_like(data), np.zeros(data.shape, dtype=bool), {}))
+                        )
 
     def test_the_column_is_bad_and_its_neighbours_keep_their_weight(self):
         data = np.random.default_rng(6).normal(600.0, 20.0, self.SHAPE).astype(np.float32)
