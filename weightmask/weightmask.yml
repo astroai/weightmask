@@ -29,7 +29,8 @@ no_data:
 
 bad_columns:
   sigma: 5.0                    # sky RMS; one or two columns that stand this far above or below the
-                                # sky over 128 rows or more, too sharply for light, are BAD; 0 disables
+                                # sky over 128 rows or more, or a quarter as far over 1024 rows,
+                                # too sharply for light, are BAD; 0 disables
 
 saturation:
   keyword: ["SATURATE", "SATUR", "SATURAT"]  # header advisory (first present); used if the clump fails the guard
@@ -173,7 +174,8 @@ streak_masking:
                                  # new finding. Unconfirmed linear features sit at 0.02 on
                                  # MegaCam; saturated-star bleed at 0.45.
     edge_band: 32                # pixels; drop a line that runs inside this band along a side of
-                                 # the chip, where the response of the CCD ripples; 0 disables
+                                 # the chip, where the response of the CCD ripples, or parallel to
+                                 # the side up to twice as far from it; 0 disables
     # OPTIONAL brightness veto. Set to null to disable it entirely.
     #
     # Drop a line whose p90 exceeds this many background RMS, unless it is as bright at

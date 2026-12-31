@@ -417,6 +417,35 @@ class TestBadColumnsInTheImage(unittest.TestCase):
         self.assertFalse(np.any(detect_bad_columns(signal, no_rms, np.zeros(self.SHAPE, dtype=bool), {})))
         self.assertFalse(np.any(detect_bad_columns(np.ones((50, 50)), np.ones((50, 50)), np.zeros((50, 50), bool), {})))
 
+    def test_a_long_column_needs_less(self):
+        # A column of zeros is only 4 sky RMS deep where the sky is faint, as in the u band.
+        rows = 3000
+        rng = np.random.default_rng(3)
+        for level, columns, length, seen in (
+            (-4.0, slice(80, 81), 3000, True),
+            (1.6, slice(80, 82), 2200, True),
+            (4.0, slice(80, 81), 700, False),
+            (0.8, slice(80, 81), 3000, False),
+        ):
+            with self.subTest(level=level, length=length):
+                data = rng.normal(0.0, 1.0, (rows, 200)).astype(np.float32)
+                data[rows - length :, columns] += level
+                found = detect_bad_columns(data, np.ones_like(data), np.zeros(data.shape, dtype=bool), {})
+                self.assertEqual(np.mean(found[rows - length :, columns]) > 0.95, seen)
+                self.assertLess(np.count_nonzero(found[:, 90:]) + np.count_nonzero(found[:, :80]), 1)
+                self.assertLess(np.count_nonzero(found[: rows - length]), 100)
+
+    def test_a_faint_trail_along_the_columns_is_no_bad_column(self):
+        noise = np.random.default_rng(3).normal(0.0, 1.0, (3000, 200)).astype(np.float32)
+        for fwhm in (2.0, 3.0, 6.0):
+            for column in (80.0, 80.5):
+                for peak in (1.5, 4.0, 30.0):
+                    with self.subTest(fwhm=fwhm, column=column, peak=peak):
+                        data = noise + (peak * _gaussian_column((3000, 200), column, fwhm)).astype(np.float32)
+                        self.assertFalse(
+                            np.any(detect_bad_columns(data, np.ones_like(data), np.zeros(data.shape, dtype=bool), {}))
+                        )
+
     def test_the_column_is_bad_and_its_neighbours_keep_their_weight(self):
         data = np.random.default_rng(6).normal(600.0, 20.0, self.SHAPE).astype(np.float32)
         data[200:, 120] += 600.0

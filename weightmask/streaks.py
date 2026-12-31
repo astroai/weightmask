@@ -479,13 +479,19 @@ def _strip_is_spike(data_sub, bkg_rms_map, strip, flux, known, noise, dashed=Fal
     )
 
 
+# A line that comes closer to a side of the chip by less than this many pixels over its length is parallel to it.
+_PARALLEL_DRIFT = 4.0
+
+
 def _along_an_edge(rows, columns, existing_mask, shape, width):
     """True for a long line of pixels inside a band of ``width`` pixels at a side of the usable area.
 
     The response of a CCD ripples within some tens of pixels of its sides. On MegaCam
     2079618p HDU 23 the outer columns stand 0.6 sky RMS above the sky over the whole
-    chip, which averages into a clear line. A trail that leaves the frame crosses the
-    band, and is not in it. The band takes at most a sixteenth of a small image.
+    chip, which averages into a clear line. In the u band the ripples reach 60 pixels
+    inwards, so that a line that keeps its distance to the side is dropped up to twice
+    ``width`` from it. A trail that leaves the frame crosses the band, and is not in it.
+    The band takes at most a sixteenth of a small image.
     """
     if width <= 0 or not len(rows):
         return False
@@ -494,10 +500,14 @@ def _along_an_edge(rows, columns, existing_mask, shape, width):
         return False
     for across, along, axis in ((rows, columns, 0), (columns, rows, 1)):
         lines = np.flatnonzero(usable.any(axis=1 - axis))
-        band = min(width, lines.size // 16)
-        in_band = across.max() < lines[0] + band or across.min() > lines[-1] - band
-        if in_band and np.ptp(along) > 4 * width:
-            return True
+        length = np.ptp(along)
+        if length <= 4 * width:
+            continue
+        for reach in (width, 2 * width):
+            band = min(reach, lines.size // 16)
+            in_band = across.max() < lines[0] + band or across.min() > lines[-1] - band
+            if in_band and (reach == width or abs(np.polyfit(along, across, 1)[0]) * length < _PARALLEL_DRIFT):
+                return True
     return False
 
 

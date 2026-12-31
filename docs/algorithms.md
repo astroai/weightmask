@@ -44,8 +44,10 @@ sky for up to 4,600 rows. `detect_bad_columns` compares the median of every colu
 the columns up to 12 pixels away, in blocks of 64 rows. One or two columns that stand
 `bad_columns.sigma` (5) sky RMS or more above or below them over two blocks in a row are
 `BAD`, with or without a flat, when the columns beside them hold less than a tenth of
-that offset. A star arm or a trail along the columns is at least as wide as the seeing,
-so its edges are not that sharp. The image must be divided by its flat, as everywhere
+that offset. In blocks of 512 rows a quarter of `sigma` is enough, because the median of a
+long column is known better. That finds dead columns where the sky is so faint that 0 lies
+only 4 sky RMS below it, as in the u band. A star arm or a trail along the columns is at
+least as wide as the seeing, so its edges are not that sharp. The image must be divided by its flat, as everywhere
 in the pipeline: a raw frame shows the response of each column. 0 switches it off.
 
 These extra `BAD` sources run in the CLI/MEF path (`process_all_hdus`), not in
@@ -250,7 +252,9 @@ pieces of a spike are short and uneven.
 A line that stays within `edge_band` pixels (32) of a side of the lit area, and is
 longer than four times that, is dropped too. The response of a CCD ripples there: on
 one chip of a MegaCam exposure the outermost columns stand 0.6 sky RMS above the sky
-over their whole height. Prescan and overscan, masked as `NO_DATA`, are not part of
+over their whole height. In the u band the ripples reach 60 pixels inwards, so a line that
+keeps its distance to the side within 4 pixels is dropped up to twice as far from it.
+Prescan and overscan, masked as `NO_DATA`, are not part of
 the lit area.
 
 A line is fitted more than once. A fit that keeps too little support along the trail

@@ -351,7 +351,9 @@ def detect_blanked_pixels(sci_data, config, exclude=None):
     return usable & (np.abs(sci_data) <= tolerance)
 
 
-_COLUMN_ROWS = 64  # a bad column is judged in blocks of this many rows, two of them at least
+# A bad column is judged in blocks of this many rows, two of them at least. The longer blocks show columns that stand
+# less far off, by this share of ``sigma``.
+_COLUMN_BLOCKS = ((64, 1.0), (512, 0.25))
 _COLUMN_STEP = 4  # on every 4th row, whose median is exact enough
 _COLUMN_SKY = 12  # and against the columns up to this many pixels away
 
@@ -366,19 +368,32 @@ def detect_bad_columns(data_sub, bkg_rms_map, masked, config):
 
     ``data_sub`` is the image without its sky and ``masked`` what earlier stages have
     found. ``sigma`` of ``bad_columns`` is the least offset, in sky RMS; 0 disables.
+    Over 1024 rows or more a quarter of it is enough. Such a column averages into a
+    line that the trail search would find.
     """
     bad = np.zeros(data_sub.shape, dtype=bool)
     sigma = section_config("bad_columns", config)["sigma"]
-    n_blocks, n_columns = data_sub.shape[0] // _COLUMN_ROWS, data_sub.shape[1]
-    if sigma == 0 or n_blocks < 2 or n_columns < 2 * _COLUMN_SKY + 1:
+    for block_rows, share in _COLUMN_BLOCKS:
+        if sigma:
+            bad |= _columns_off_the_sky(data_sub, bkg_rms_map, masked | bad, block_rows, share * sigma)
+    return bad
+
+
+def _columns_off_the_sky(data_sub, bkg_rms_map, masked, block_rows, sigma):
+    """The columns of ``detect_bad_columns`` that stand off by ``sigma`` in two blocks of ``block_rows`` or more."""
+    bad = np.zeros(data_sub.shape, dtype=bool)
+    n_blocks, n_columns = data_sub.shape[0] // block_rows, data_sub.shape[1]
+    if n_blocks < 2 or n_columns < 2 * _COLUMN_SKY + 1:
         return bad
+    # Twice the noise of the median of a block, and the rows that show where a column starts to stand off.
+    slack, smoothing = 2.0 / np.sqrt(block_rows / _COLUMN_STEP), 15 if sigma > 2 else 121
 
     def significance(rows, columns=slice(None)):
         rms = bkg_rms_map[rows, columns]
         known = ~masked[rows, columns] & np.isfinite(data_sub[rows, columns]) & rms_valid_mask(rms)
         return np.where(known, data_sub[rows, columns] / np.where(known, rms, 1.0), np.nan)
 
-    sample = significance(slice(0, n_blocks * _COLUMN_ROWS, _COLUMN_STEP))
+    sample = significance(slice(0, n_blocks * block_rows, _COLUMN_STEP))
     sample = np.sort(sample.reshape(n_blocks, -1, n_columns), axis=1)  # NaN last
     count = np.count_nonzero(np.isfinite(sample), axis=1)
     level = np.take_along_axis(sample, count[:, None] // 2 - (count[:, None] > 0), axis=1)[:, 0]
@@ -395,7 +410,7 @@ def detect_bad_columns(data_sub, bkg_rms_map, masked, config):
         for width in (1, 2):
             inside = np.min([height[:, 1 + i : n_columns + 2 - width + i] for i in range(width)], axis=0)
             beside = np.maximum(np.abs(offset[:, : n_columns + 1 - width]), np.abs(offset[:, 1 + width :]))
-            sharp = (inside > sigma) & (beside < 0.1 * inside + 0.5)
+            sharp = (inside > sigma) & (beside < 0.1 * inside + slack)
             for i in range(width):
                 found[:, i : n_columns + 1 - width + i] |= sharp
     for column in np.flatnonzero(np.any(found[1:] & found[:-1], axis=0)):
@@ -405,11 +420,11 @@ def detect_bad_columns(data_sub, bkg_rms_map, masked, config):
             if blocks.size < 2:
                 continue
             # The defect starts and ends inside a block.
-            start, stop = blocks[0] * _COLUMN_ROWS, (blocks[-1] + 1) * _COLUMN_ROWS
-            rows = slice(max(0, start - _COLUMN_ROWS), stop + _COLUMN_ROWS)
+            start, stop = blocks[0] * block_rows, (blocks[-1] + 1) * block_rows
+            rows = slice(max(0, start - block_rows), stop + block_rows)
             values = significance(rows, column) - np.median(sky[blocks, column])
             half = 0.5 * np.median(level[blocks, column] - sky[blocks, column])
-            smooth = median_filter(np.nan_to_num(values, nan=2.0 * half), 15, mode="nearest")
+            smooth = median_filter(np.nan_to_num(values, nan=2.0 * half), smoothing, mode="nearest")
             pieces, _ = label(smooth * np.sign(half) > abs(half))
             core = pieces[start - rows.start : stop - rows.start]
             inside = np.flatnonzero(np.isin(pieces, np.unique(core[core > 0])))

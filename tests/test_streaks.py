@@ -184,6 +184,13 @@ class TestEdgeBand(unittest.TestCase):
         self.assertFalse(_along_an_edge(rows[:120], rows[:120] // 25, None, shape, 32))
         self.assertFalse(_along_an_edge(rows, rows // 25, None, (900, 40), 32), "a small image is not all edge")
 
+    def test_twice_as_far_from_the_side_only_a_parallel_line_is_dropped(self):
+        rows, shape = np.arange(0, 1500), (1500, 1200)
+        self.assertTrue(_along_an_edge(rows, 40 + rows // 500, None, shape, 32))
+        self.assertTrue(_along_an_edge(rows, 1150 - rows // 500, None, shape, 32))
+        self.assertFalse(_along_an_edge(rows, 40 + rows // 100, None, shape, 32), "a real trail may graze the side")
+        self.assertFalse(_along_an_edge(rows, 70 + rows // 500, None, shape, 32))
+
 
 class TestPremaskedVeto(unittest.TestCase):
     """A component the pipeline already flagged is not a new finding.
