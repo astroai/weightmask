@@ -77,8 +77,8 @@ def _get_psf_peakiness(fwhm):
 # sides, and, where stars are undersampled, the least share of them that must. Cosmic rays rarely have that light.
 # Fainter peaks are used only where the brighter ones are too few.
 _BRIGHT_PEAK_SIGMA, _MIN_STARS, _MIN_STAR_SHARE = (100.0, 50.0), 20, 0.5
-# Below this FWHM in pixels (sigma 1) a star can be as sharp as a cosmic ray, and noise tips the balance.
-_UNDERSAMPLED_FWHM = 2.355
+# Below this FWHM in pixels a star can be as sharp as a cosmic ray, and noise tips the balance.
+_UNDERSAMPLED_FWHM = 2.0
 # A peak above this SNR is a star when all of its 3x3 pixels have this share of its light or more.
 _STAR_CORE_SIGMA, _STAR_CORE_SHARE = 30.0, 0.05
 
