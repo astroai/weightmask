@@ -65,7 +65,7 @@ and passed about 20 reruns and all CI runs.
 
 ## Left for a later version
 
-Each of these changes masks and needs the real-data comparison:
+Each of these can change masks and needs the real-data comparison:
 
 - The empty border of a mosaic shifts `objlim` and the confidence of trails.
 - Bright objects with a flat top (a planet, a defocused star) can get SAT.
@@ -75,13 +75,13 @@ Each of these changes masks and needs the real-data comparison:
 - `cosmic_ray.sigclip` from 8.5 to 6.
 - The object threshold jumps from 3.0 to 4.1 sigma on frames with a heavy noise tail
   (`2501491p`).
+- Read gain, read noise and exposure time from the primary header of Hubble files, and
+  a dark level per amplifier.
 
 These do not:
 
 - Work on the HDUs in processes instead of threads. Four CCDs at once take 8 s each in
   processes and 13 s in threads. It costs memory and affects logs and library users.
-- Read gain, read noise and exposure time from the primary header of Hubble files, and
-  a dark level per amplifier.
 - File names: `-o x.fits.fz` names the other products `x.fits.mask.fits`, `.fits.gz`
   output is written uncompressed, and the HDU numbers of the rebuilt sky are shifted.
 - Give the science gate confirmed real trails, so that its recall is no longer `n/a`.
