@@ -6,13 +6,14 @@ it up next.
 ## Where things stand
 
 - **0.4.1 is the current release** (25 December 2026): tag `v0.4.1` on `d45a1a7`, on
-  GitHub and PyPI. `main` is at the same commit, and CI passed on it.
+  GitHub and PyPI. `main` is ahead of it by #88 and #89, merged on 31 December and not
+  released.
 - 0.4.0 (24 December 2026) came out of a full audit of accuracy and speed: #82, #83,
   #84 and #85. 0.4.1 holds #86 (faster cosmic-ray search, by Cail Daley) and #87
   (faults on unusual input and on shared machines). `CHANGELOG.md` has the details.
-- No issue is open, and two pull requests are: #88 and #89. Nothing else is in progress.
+- No issue and no pull request is open, and nothing else is in progress.
 
-## Do this first: #89, which includes #88
+## Next: test #88 and #89 for a release
 
 [#88](https://github.com/astroai/weightmask/pull/88), by Cail Daley, reports that since
 0.4.0 a cosmic ray on a compact galaxy is often taken for a star and not flagged. That is
@@ -22,14 +23,11 @@ outnumber them.
 
 [#89](https://github.com/astroai/weightmask/pull/89) holds the commits of #88 and flags
 85%. It also flags long faint bad columns, drops ripples along the side of a chip, and
-takes 5 to 20% less time. The changelog has the figures. A merge commit of #89 merges #88 too.
+takes 5 to 20% less time. The changelog has the figures.
 
-Left to do, in this order:
-
-1. Merge #89, or #88 first and then #89.
-2. Before a release, compare whole exposures and mosaics with 0.4.1, as in
-   [releasing.md](releasing.md). So far single CCDs were compared: about 400 of MegaCam,
-   and 20 images of other cameras or raw frames.
+Before a release, compare whole exposures and mosaics with 0.4.1, as in
+[releasing.md](releasing.md). So far single CCDs were compared: about 400 of MegaCam, and
+20 images of other cameras or raw frames.
 
 What the tests showed and #89 does not solve:
 
