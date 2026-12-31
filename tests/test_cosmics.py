@@ -158,14 +158,39 @@ class TestCosmics(unittest.TestCase):
         self.assertGreater(np.mean(mask[rows, cols]), 0.9)
         self.assertLess(np.count_nonzero(mask & (light > 100.0)), 10)
 
-    def test_the_sharpness_of_the_stars_is_measured_unless_cosmic_rays_outnumber_them(self):
-        frame, sky, rms, light = self._sharp_stars()
-        free = np.zeros(frame.shape, dtype=bool)
-        self.assertAlmostEqual(_fwhm_from_stars(*_bright_peaks(frame, sky, rms, free)), 1.7, delta=0.15)
+    def test_the_sharpness_of_the_stars_is_measured_unless_cosmic_rays_outnumber_undersampled_ones(self):
+        for fwhm, among_cosmic_rays in ((1.7, None), (3.5, 3.5)):
+            frame, sky, rms, light = self._sharp_stars(fwhm=fwhm)
+            free = np.zeros(frame.shape, dtype=bool)
+            self.assertAlmostEqual(_fwhm_from_stars(*_bright_peaks(frame, sky, rms, free)), fwhm, delta=0.1 * fwhm)
+            self.assertIsNone(_fwhm_from_stars(*_bright_peaks(sky, sky, rms, free)))
+            rows, cols = np.nonzero(light < 1.0)
+            chosen = np.random.default_rng(6).permutation(rows.size)[:1500]
+            frame[rows[chosen], cols[chosen]] += 5000.0
+            measured = _fwhm_from_stars(*_bright_peaks(frame, sky, rms, free))
+            if among_cosmic_rays is None:
+                self.assertIsNone(measured)
+            else:
+                self.assertAlmostEqual(measured, among_cosmic_rays, delta=0.15 * among_cosmic_rays)
+
+    def test_a_cosmic_ray_on_a_galaxy_is_flagged_where_cosmic_rays_outnumber_the_stars(self):
+        frame, sky, rms, light = self._sharp_stars(fwhm=3.5, number=100)
+        rng = np.random.default_rng(6)
         rows, cols = np.nonzero(light < 1.0)
-        frame[rows[::20], cols[::20]] += 5000.0
-        self.assertIsNone(_fwhm_from_stars(*_bright_peaks(frame, sky, rms, free)))
-        self.assertIsNone(_fwhm_from_stars(*_bright_peaks(sky, sky, rms, free)))
+        chosen = rng.permutation(rows.size)[:300]
+        frame[rows[chosen], cols[chosen]] += 5000.0
+        yy, xx = np.mgrid[-15:16, -15:16]
+        galaxy = 1500.0 * np.exp(-0.5 * (yy**2 + xx**2) / 3.0**2).astype(np.float32)
+        centers = [(row, col) for row in (100, 250, 400) for col in (100, 250, 400)]
+        for row, col in centers:
+            frame[row - 15 : row + 16, col - 15 : col + 16] += galaxy
+            frame[row, col] += 4000.0
+            frame[row, col + 1] += 2000.0
+
+        mask = self._detect(frame, sky, rms)
+
+        self.assertGreater(np.mean([mask[center] for center in centers]), 0.9)
+        self.assertLess(np.mean(mask[(light == maximum_filter(light, 3)) & (light > 1000.0)]), 0.1)
 
     def test_most_sharp_stars_are_kept_among_more_cosmic_rays(self):
         frame, sky, rms, light = self._sharp_stars(number=40)

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A cosmic ray on a compact galaxy is no longer taken for a star. Where the FWHM of the stars
+  could not be measured, each bright peak was judged by itself, and one with light on all four
+  sides counted as a star. A galaxy gives a cosmic ray that light. The FWHM was measured only
+  where bright stars outnumber cosmic rays, and on about 30% of the CCDs of 100 to 190 s MegaCam
+  exposures far from the Milky Way they do not. Where stars are resolved, 20 bright peaks with
+  light on all four sides are now enough. The FWHM comes from the 75th percentile of their
+  sharpness instead of the 90th, because cosmic rays on galaxies are the sharpest of these peaks
+  and could fill the top 10%. On 67 CCDs it is 0.8 to 1.1 times the FWHM of the PSF model.
+  Nothing changes for undersampled stars.
+
 ## 0.4.1 - 2026-12-25
 
 Faster, with the same masks and sky maps, and fixes for faults on unusual input. The weights
