@@ -18,7 +18,7 @@ from astroscrappy.astroscrappy import (
 from astroscrappy.astroscrappy import (
     median as _as_median,
 )
-from scipy.ndimage import binary_dilation, binary_erosion, find_objects, maximum_filter, uniform_filter
+from scipy.ndimage import binary_dilation, binary_erosion, find_objects, maximum_filter
 from scipy.ndimage import label as ndi_label
 from skimage.measure import label, regionprops
 from skimage.morphology import dilation, disk
@@ -182,6 +182,19 @@ def _coarse_boxes(mask, bin_size=16):
     return boxes
 
 
+def _box_sums(image, size):
+    """Sums of ``image`` over the ``size`` by ``size`` pixels around each pixel, mirrored at the borders."""
+    padded = np.pad(image, size // 2, mode="symmetric")
+    height, width = image.shape
+    rows = padded[:height].copy()
+    for k in range(1, size):
+        rows += padded[k : k + height]
+    sums = rows[:, :width].copy()
+    for k in range(1, size):
+        sums += rows[:, k : k + width]
+    return sums
+
+
 def _fill_holes(sci_data, sky_map, bkg_rms_map):
     """``sci_data`` with the mean of the nearest good pixels where it is not finite or far below the sky.
 
@@ -199,8 +212,8 @@ def _fill_holes(sci_data, sky_map, bkg_rms_map):
     ny, nx = sci_data.shape
     filled = np.where(good, sci_data, sky_map).astype(np.float32)
 
-    # Run uniform_filter only on padded bounding boxes around holes
-    # (clamped to image boundaries so mode='reflect' matches the full-frame filter).
+    # Take the means only in padded boxes around the holes
+    # (clamped to the image, whose borders are mirrored).
     pad = 2
     for by0, by1, bx0, bx1 in _coarse_boxes(left, bin_size=32):
         y0, y1 = max(0, by0 - pad), min(ny, by1 + pad)
@@ -209,15 +222,14 @@ def _fill_holes(sci_data, sky_map, bkg_rms_map):
         sub_left = np.zeros((y1 - y0, x1 - x0), dtype=np.bool_)
         sub_left[by0 - y0 : by1 - y0, bx0 - x0 : bx1 - x0] = left[by0:by1, bx0:bx1]
         sub_vals = np.where(sub_good, sci_data[y0:y1, x0:x1], 0.0).astype(np.float32)
-        sub_gf = sub_good.astype(np.float32)
         sub_fill = filled[y0:y1, x0:x1]
         for size in (3, 5):
             if not np.any(sub_left):
                 break
-            weight = uniform_filter(sub_gf, size)
-            near = sub_left & (weight > 0.5 / size**2)
+            count = _box_sums(sub_good.astype(np.float32), size)
+            near = sub_left & (count > 0.5)
             if np.any(near):
-                sub_fill[near] = uniform_filter(sub_vals, size)[near] / weight[near]
+                sub_fill[near] = _box_sums(sub_vals, size)[near] / count[near]
                 sub_left &= ~near
     return filled
 
